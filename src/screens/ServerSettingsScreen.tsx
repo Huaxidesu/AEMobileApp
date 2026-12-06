@@ -4,7 +4,7 @@ import { Alert, Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } fr
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useConfig } from '../config';
-import { AENetwork, DEFAULT_PORT, baseUrl, request, testConnection, normalizeToken } from '../api';
+import { AENetwork, DEFAULT_PORT, authFailText, baseUrl, request, testConnection, normalizeToken } from '../api';
 import {
   ServerAccount,
   accountLabel,
@@ -170,7 +170,13 @@ export default function ServerSettingsScreen({ navigation }: any) {
       writeCache(netKey, list);
       setNetworks(list);
       setPickerOpen(true);
-    } catch {
+    } catch (e: any) {
+      // 服务端给了失败码（密码不对、时钟偏差、封禁、游客受限）：地址明明是通的，
+      // 报「无法连接服务器」会让玩家去查网络与防火墙，实际要换的是密码（2026-12-07 实际遇到）
+      if (e?.xhrStatus === 401 || e?.code) {
+        showToast(authFailText(e?.code), 'bad');
+        return;
+      }
       const hit = await readCache<AENetwork[]>(netKey);
       if (hit && hit.data.length > 0) {
         setNetworks(hit.data);
@@ -188,19 +194,27 @@ export default function ServerSettingsScreen({ navigation }: any) {
       return;
     }
     setTesting(true);
-    // 只握手不鉴权，不需要密码；同时完成对时（签名只接受 ±600s 偏差）
-    const res = await testConnection(ip, port);
+    // 填了密码就连鉴权一起测：只测握手的话，绑定码错了也会显示「就绪」，
+    // 玩家接着点获取网络列表才失败，看到的提示却是「无法连接服务器」
+    const res = await testConnection(ip, port, guest ? '' : token);
     setTesting(false);
-    if (res.ok) {
-      setTested('tcp');
-      const offset = res.offset ?? 0;
-      const skew = Math.abs(offset) >= 30 ? `（已校正本机时钟偏差 ${Math.round(offset)} 秒）` : '';
-      const ver = res.ver ? ` · mod ${res.ver}` : '';
-      showToast(`TCP 连接成功${ver}${skew}`, 'ok');
+    if (!res.ok) {
+      setTested(null);
+      showToast('连接失败，请检查地址、端口和防火墙（mod 默认 44444）', 'bad');
       return;
     }
-    setTested(null);
-    showToast('连接失败，请检查地址、端口和防火墙（mod 默认 44444）', 'bad');
+    const offset = res.offset ?? 0;
+    const skew = Math.abs(offset) >= 30 ? `（已校正本机时钟偏差 ${Math.round(offset)} 秒）` : '';
+    const ver = res.ver ? ` · mod ${res.ver}` : '';
+    if (res.auth === 'failed') {
+      // 地址是通的，问题在绑定码：显示「就绪」会误导玩家去查网络
+      setTested(null);
+      showToast(`服务器已连通${ver}，但${authFailText(res.code)}`, 'bad');
+      return;
+    }
+    setTested('tcp');
+    const tail = res.auth === 'ok' ? ' · 密码已验证' : '';
+    showToast(`TCP 连接成功${ver}${tail}${skew}`, 'ok');
   }
 
   async function save() {

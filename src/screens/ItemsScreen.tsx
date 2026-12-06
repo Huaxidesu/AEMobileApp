@@ -15,7 +15,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useConfig } from '../config';
-import { ItemStackResp, openStream, formatItemCount, parseFrame, itemKey } from '../api';
+import { ItemStackResp, authFailText, openStream, formatItemCount, parseFrame, itemKey } from '../api';
 import type { Stream } from '../net/conn';
 import { ItemAccumulator, frameError } from '../frames';
 import { prefetchNames, resolveItem, ResolvedItem } from '../db';
@@ -172,7 +172,9 @@ export default function ItemsScreen({ navigation }: any) {
     es.addEventListener('error', (ev: any) => {
       setConnected(false);
       setLoading(false);
-      setError(ev?.xhrStatus === 401 ? '密码错误或已失效，请到设置里重新粘贴' : '无法连接服务器');
+      // 服务端拒绝鉴权（密码错、封禁、时钟偏差）时不能报「无法连接服务器」：
+      // 地址是通的，玩家该做的是换密码而不是查网络
+      setError(ev?.xhrStatus === 401 || ev?.code ? authFailText(ev?.code) : '无法连接服务器');
     });
   }, [config, showAll, cacheKey, connKey]);
 
