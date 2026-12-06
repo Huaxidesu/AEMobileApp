@@ -18,6 +18,7 @@ import {
   PACK_LABEL,
   packInfo,
   pendingKinds,
+  shardedDownloadPreview,
   RemoteManifest,
   restoreAllBuiltin,
   setManifestUrl,
@@ -33,6 +34,10 @@ export default function IconPackScreen() {
   const [checking, setChecking] = useState(false);
   const [installing, setInstalling] = useState(false);
   const [progress, setProgress] = useState(0);
+  // 散文件模式下要下多少：分片数比库个数更能说明增量有多小
+  const [shardPreview, setShardPreview] = useState<
+    { count: number; bytes: number; total: number } | null
+  >(null);
 
   /** 保存输入框里的更新源；返回实际生效地址，格式不对返回 null */
   function applyUrl(): string | null {
@@ -63,6 +68,7 @@ export default function IconPackScreen() {
     try {
       const m = await fetchManifest(url);
       setManifest(m);
+      setShardPreview(await shardedDownloadPreview(m));
       const pending = pendingKinds(m);
       showToast(
         pending.length
@@ -146,6 +152,13 @@ export default function IconPackScreen() {
               ? `远端 ${manifest.updated}${manifest.note ? ` · ${manifest.note}` : ''}`
               : '换 GTNH 版本不必重装 APK，只比对 sha256，不按版本号排序。'}
           </Text>
+          {shardPreview ? (
+            <Text style={{ color: colors.textFaint, fontSize: 11, lineHeight: 16 }}>
+              {shardPreview.count
+                ? `散文件模式：本次需下载 ${shardPreview.count}/${shardPreview.total} 片，共 ${formatBytes(shardPreview.bytes)}`
+                : `散文件模式：${shardPreview.total} 片都已是最新`}
+            </Text>
+          ) : null}
         </View>
 
         {/* 更新源 */}
