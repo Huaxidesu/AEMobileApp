@@ -6,7 +6,7 @@
 //
 // 契约：AEMobile/doc/传输协议与安全.md
 import TcpSocket from 'react-native-tcp-socket';
-import { setClockOffset } from './auth';
+import { normalizeToken, setClockOffset } from './auth';
 import { Stream, probeServer, requestOnce, tcp } from './net/conn';
 import { entryForHost, loadCachedServerList } from './serverlist';
 
@@ -55,6 +55,9 @@ export function baseUrl(cfg: ServerConfig): string {
   return cfg.ip ? `${cfg.ip}:${cfg.port}` : '';
 }
 
+// 鉴权失败文案在 authmsg.ts（纯字符串映射，可单测）
+export { authFailText } from './authmsg';
+
 // --------------------------------------------------------------- 请求
 
 /**
@@ -91,19 +94,37 @@ export function openStream(
   return tcp.subscribe(cfg, op, params);
 }
 
+/** 测试连接的结果：网络是否通、密码是否被服务端接受，两者分开报 */
+export interface TestResult {
+  /** TCP + 握手是否成功 */
+  ok: boolean;
+  ver?: string;
+  offset?: number;
+  /**
+   * 鉴权结论。缺省表示没有传密码（只测网络），
+   * 'failed' 表示地址通了但服务端拒绝了这枚绑定码。
+   */
+  auth?: 'ok' | 'failed';
+  /** 服务端给出的失败码（AUTH_FAILED / CLOCK / BANNED / GUEST_*） */
+  code?: string;
+}
+
 /**
- * 测试连接：只握手不鉴权（不需要密码），同时完成对时。
- * 返回服务器版本和本机时钟偏差（秒）。
+ * 测试连接：填了密码就连鉴权一起测，同时完成对时。
+ *
+ * 只握手不鉴权会把「绑定码错误」显示成「TCP 就绪」，玩家接着点获取网络列表失败，
+ * 看到「无法连接服务器」—— 地址、端口、防火墙其实都没问题（2026-12-07 实际遇到）。
  */
 export async function testConnection(
   ip: string,
   port: string,
-): Promise<{ ok: boolean; ver?: string; offset?: number }> {
+  token?: string,
+): Promise<TestResult> {
   try {
-    const info = await probeServer(ip, port);
+    const info = await probeServer(ip, port, normalizeToken(token ?? '') || undefined);
     const offset = info.time > 0 ? info.time - Date.now() / 1000 : 0;
     if (Math.abs(offset) < 3600) setClockOffset(offset);
-    return { ok: true, ver: info.ver, offset };
+    return { ok: true, ver: info.ver, offset, auth: info.auth, code: info.code };
   } catch {
     return { ok: false };
   }

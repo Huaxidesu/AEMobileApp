@@ -582,8 +582,18 @@ export async function requestOnce<T = any>(
   });
 }
 
-/** 只握手不鉴权：设置页「测试连接」用，拿服务器版本和时钟偏差 */
-export async function probeServer(ip: string, port: string): Promise<{ ver: string; time: number }> {
+/**
+ * 只握手（可选再走一次鉴权）：设置页「测试连接」用，拿服务器版本和时钟偏差。
+ *
+ * **带 token 时必须继续走到 AUTH**：只做 HELLO 的话，服务器地址、端口、防火墙全部正常、
+ * 绑定码却是错的或被重置过，界面照样显示「TCP 就绪」——玩家随后获取网络列表失败，
+ * 看到的是「无法连接服务器」，误以为是网络问题（2026-12-07 实际遇到）。
+ */
+export async function probeServer(
+  ip: string,
+  port: string,
+  token?: string,
+): Promise<{ ver: string; time: number; auth?: 'ok' | 'failed'; code?: string }> {
   return new Promise((resolve, reject) => {
     let done = false;
     let timer: any = null;
@@ -610,12 +620,38 @@ export async function probeServer(ip: string, port: string): Promise<{ ver: stri
       return;
     }
     const decoder = new FrameDecoder();
+    const wantAuth = !!token;
+    // 握手信息要在鉴权阶段继续用，先存下来（AUTH_OK 里没有版本号）
+    let helloVer = '';
+    let helloTime = 0;
     socket.on('data', (chunk: any) => {
       try {
         const frames = decoder.push(chunk);
         for (const f of frames) {
           if (f.type === T.HELLO_ACK) {
-            finish(() => resolve({ ver: String(f.payload?.ver ?? ''), time: Number(f.payload?.time ?? 0) }));
+            if (!wantAuth) {
+              finish(() => resolve({ ver: String(f.payload?.ver ?? ''), time: Number(f.payload?.time ?? 0) }));
+              try {
+                socket.destroy();
+              } catch {}
+              break;
+            }
+            // 带密码时继续鉴权：能区分「网络不通」和「绑定码不对」
+            helloVer = String(f.payload?.ver ?? '');
+            helloTime = Number(f.payload?.time ?? 0);
+            if (typeof f.payload?.time === 'number') setClockOffset(f.payload.time - Date.now() / 1000);
+            const ts = serverNowSec();
+            const nonce = String(f.payload?.nonce ?? '');
+            const { kid, sig } = tcpAuth(token as string, ts, nonce);
+            socket.write(encodeFrame(T.AUTH, { kid, ts, sig }));
+          } else if (f.type === T.AUTH_OK) {
+            finish(() => resolve({ ver: helloVer, time: helloTime, auth: 'ok' }));
+            try {
+              socket.destroy();
+            } catch {}
+          } else if (f.type === T.AUTH_FAIL) {
+            const code = String(f.payload?.code ?? 'AUTH_FAILED');
+            finish(() => resolve({ ver: helloVer, time: helloTime, auth: 'failed', code }));
             try {
               socket.destroy();
             } catch {}
