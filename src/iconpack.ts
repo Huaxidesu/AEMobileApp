@@ -4,6 +4,8 @@ import * as FileSystem from 'expo-file-system';
 import * as SecureStore from 'expo-secure-store';
 import { Asset } from 'expo-asset';
 import { openDatabaseAsync } from 'expo-sqlite';
+import { gunzip } from 'fflate';
+import { Buffer } from 'buffer';
 import { isValidHttpUrl, normalizeRepoUrl } from './urlutil';
 
 /** 内置图标包（编译期嵌入，默认空）。见 src/bundled.ts 与 tools/embed_pack.py */
@@ -50,25 +52,52 @@ export const PACK_LABEL: Record<PackKind, string> = {
 export interface IconPackInfo {
   version: string;
   sha256: string;
-  size: number;
-  file: string;
+  size?: number;
+  file?: string;
   rows?: number;
   keys?: number;
   fluids?: number;
   gzFile?: string;
   gzSize?: number;
+  /** schema 3（散文件模式）：分片清单，见 ShardInfo */
+  shards?: ShardInfo[];
+  shardCount?: number;
+  shardSize?: number;
+  shardBytes?: number;
+}
+
+/** 散文件模式下的一个分片（每个分片是一个 gz 压缩的小 sqlite 库） */
+export interface ShardInfo {
+  /** 稳定键，形如 gregtech-3；App 用它判断本地已有哪一片 */
+  key: string;
+  modid: string;
+  /** 相对清单地址的路径，如 icons/shards/gregtech-3-a1b2c3d4e5f6.db.gz */
+  file: string;
+  /** gz 文件内容的 sha256 */
+  sha256: string;
+  size: number;
+  rawSize: number;
+  rows: number;
 }
 
 export interface RemoteManifest {
   schema: number;
   updated: string;
   note?: string;
+  /** 打包模式：sharded = 散文件，single = 整包；缺省按 schema 推断 */
+  mode?: 'sharded' | 'single';
   /** schema 2：三个库各一段 */
   items?: IconPackInfo;
   fluids?: IconPackInfo;
   essentia?: IconPackInfo;
   /** 旧清单（schema 1）里物品库叫 icons；现在作为 items 的别名 */
   icons?: IconPackInfo;
+}
+
+/** 这份清单是不是散文件模式（物品库走分片下载与本地合并） */
+export function isSharded(manifest: RemoteManifest): boolean {
+  const items = packInfo(manifest, 'items');
+  return !!items?.shards?.length;
 }
 
 /** 取某个库在清单里的条目（旧清单只有 icons，作为 items 使用） */
@@ -335,6 +364,38 @@ export function pendingKinds(manifest: RemoteManifest): PackKind[] {
   });
 }
 
+/**
+ * 散文件模式下还需要下载哪些分片。
+ *
+ * 判定依据是本地已装的分片集合（SecureStore 里记着 key → sha256），
+ * 内容没变的分片文件名和 sha 都不会变，因此一次小更新通常只有一两片要下。
+ */
+export async function pendingShards(manifest: RemoteManifest): Promise<ShardInfo[]> {
+  const items = packInfo(manifest, 'items');
+  if (!items?.shards?.length) return [];
+  const have = await localShardMap();
+  if (!Object.keys(have).length) return items.shards;
+  return items.shards.filter((s) => have[s.key] !== s.sha256);
+}
+
+/**
+ * 散文件模式下的「要下多少」预览，供设置页显示。
+ *
+ * 首次安装（本地没有分片索引）返回全部分片；否则只统计 sha 变了的。
+ */
+export async function shardedDownloadPreview(
+  manifest: RemoteManifest,
+): Promise<{ count: number; bytes: number; total: number } | null> {
+  const items = packInfo(manifest, 'items');
+  if (!items?.shards?.length) return null;
+  const need = await pendingShards(manifest);
+  return {
+    count: need.length,
+    bytes: need.reduce((n, s) => n + s.size, 0),
+    total: items.shards.length,
+  };
+}
+
 /** 清单里有没有任意一个库和本地不一样 */
 export function hasUpdate(manifest: RemoteManifest): boolean {
   return pendingKinds(manifest).length > 0;
@@ -364,7 +425,14 @@ export async function downloadAndInstall(
   options: DownloadOptions = {},
 ): Promise<{ dbName: string; version: string; updated: PackKind[] }> {
   const kinds = pendingKinds(manifest);
-  const totalBytes = kinds.reduce((n, k) => n + (packInfo(manifest, k)?.size ?? 0), 0) || 1;
+  // 散文件模式下物品库没有单一 size，进度按分片字节合计
+  const bytesOf = (kind: PackKind): number => {
+    const info = packInfo(manifest, kind);
+    if (!info) return 0;
+    if (info.shards?.length) return info.shardBytes ?? info.shards.reduce((n, s) => n + s.size, 0);
+    return info.size ?? 0;
+  };
+  const totalBytes = kinds.reduce((n, k) => n + bytesOf(k), 0) || 1;
   let doneBytes = 0;
 
   notifySuppressed += 1;
@@ -374,7 +442,7 @@ export async function downloadAndInstall(
       await installOne(kind, info, (written, total) => {
         options.onProgress?.((doneBytes + written) / totalBytes, doneBytes + written, totalBytes);
       });
-      doneBytes += info.size;
+      doneBytes += bytesOf(kind);
     }
   } finally {
     notifySuppressed -= 1;
@@ -392,7 +460,12 @@ async function installOne(
   info: IconPackInfo,
   onProgress: (written: number, total: number) => void,
 ): Promise<void> {
-  const url = fileUrlFor(getManifestUrl(), info.file);
+  // 散文件模式：物品库走分片下载与本地合并，不下载整包
+  if (kind === 'items' && info.shards?.length) {
+    await installSharded(info, onProgress);
+    return;
+  }
+  const url = fileUrlFor(getManifestUrl(), info.file!);
   const target = `${DB_DIR}${kind}-${info.sha256.slice(0, 12)}.db`;
 
   await FileSystem.makeDirectoryAsync(DB_DIR, { intermediates: true }).catch(() => undefined);
@@ -424,6 +497,337 @@ async function installOne(
   }
 
   setActiveName(kind, dbName, { version: info.version, sha256: info.sha256, size: info.size });
+  await cleanupOldPacks(PACK_KINDS.map((k) => getActiveName(k)).filter((n): n is string => !!n));
+}
+
+// ---- 散文件模式（schema 3）----
+
+/**
+ * 本地已装分片的索引：{ 分片键: gz 的 sha256 }。
+ *
+ * 存成文件而不是 SecureStore —— 分片近两百个，索引约 12KB，
+ * 超过 SecureStore 单值 2KB 的推荐上限。
+ */
+const SHARD_INDEX_FILE = DB_DIR + 'items-shards.json';
+
+/** 一次事务里最多挂几个分片（SQLite 默认 SQLITE_MAX_ATTACHED = 10） */
+const SHARD_ATTACH_BATCH = 6;
+
+interface ShardIndex {
+  /** 这份索引对应的清单指纹（items.sha256） */
+  fingerprint: string;
+  /** 分片键 → gz 的 sha256 */
+  shards: Record<string, string>;
+}
+
+async function readShardIndex(): Promise<ShardIndex | null> {
+  try {
+    const info = await FileSystem.getInfoAsync(SHARD_INDEX_FILE);
+    if (!info.exists) return null;
+    const raw = await FileSystem.readAsStringAsync(SHARD_INDEX_FILE);
+    const data = JSON.parse(raw) as ShardIndex;
+    if (!data?.shards) return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+async function writeShardIndex(index: ShardIndex): Promise<void> {
+  await FileSystem.writeAsStringAsync(SHARD_INDEX_FILE, JSON.stringify(index));
+}
+
+/** 本地已经装了哪些分片（没有索引文件时返回空表，调用方按全量重建处理） */
+async function localShardMap(): Promise<Record<string, string>> {
+  const index = await readShardIndex();
+  return index?.shards ?? {};
+}
+
+/** 把 gz 文件读出来解压，再以 base64 写回另一个文件；返回解压后的字节数 */
+async function gunzipToFile(fromUri: string, toUri: string): Promise<number> {
+  const b64 = await FileSystem.readAsStringAsync(fromUri, { encoding: 'base64' as any });
+  const packed = new Uint8Array(Buffer.from(b64, 'base64'));
+  const raw = await new Promise<Uint8Array>((resolve, reject) => {
+    gunzip(packed, (err, out) => (err ? reject(err) : resolve(out)));
+  });
+  await FileSystem.writeAsStringAsync(toUri, Buffer.from(raw).toString('base64'), {
+    encoding: 'base64' as any,
+  });
+  return raw.byteLength;
+}
+
+/** 分片临时文件统一带这个前缀，便于一次清干净 */
+const SHARD_TMP_PREFIX = 'shard-';
+
+async function cleanupShardTemps(): Promise<void> {
+  const dir = FileSystem.cacheDirectory;
+  if (!dir) return;
+  try {
+    for (const f of await FileSystem.readDirectoryAsync(dir)) {
+      if (f.startsWith(SHARD_TMP_PREFIX)) {
+        await FileSystem.deleteAsync(dir + f, { idempotent: true });
+      }
+    }
+  } catch {
+    // 缓存目录读不到就交给系统清理
+  }
+}
+
+/** 下载并解压一个分片，返回本地 sqlite 文件的 URI */
+async function fetchShard(base: string, shard: ShardInfo): Promise<string> {
+  const dir = FileSystem.cacheDirectory!;
+  const gzUri = dir + SHARD_TMP_PREFIX + shard.key + '.db.gz';
+  const dbUri = dir + SHARD_TMP_PREFIX + shard.key + '.db';
+  await FileSystem.deleteAsync(gzUri, { idempotent: true });
+  await FileSystem.deleteAsync(dbUri, { idempotent: true });
+  const res = await FileSystem.downloadAsync(fileUrlFor(base, shard.file), gzUri);
+  const stat = await FileSystem.getInfoAsync(res.uri);
+  const size = stat.exists && !stat.isDirectory ? stat.size : 0;
+  if (shard.size && size !== shard.size) {
+    throw new Error('分片 ' + shard.key + ' 大小不符：' + size + ' != ' + shard.size);
+  }
+  const rawSize = await gunzipToFile(res.uri, dbUri);
+  await FileSystem.deleteAsync(gzUri, { idempotent: true });
+  if (shard.rawSize && rawSize !== shard.rawSize) {
+    throw new Error('分片 ' + shard.key + ' 解压后大小不符：' + rawSize + ' != ' + shard.rawSize);
+  }
+  return dbUri;
+}
+
+/** 并发下载 + 解压一批分片，最多 limit 个同时在飞；结果按传入顺序返回 */
+async function downloadShards(
+  base: string,
+  shards: ShardInfo[],
+  limit: number,
+  onBytes: (bytes: number) => void,
+): Promise<Array<{ shard: ShardInfo; uri: string }>> {
+  const out: Array<{ shard: ShardInfo; uri: string }> = new Array(shards.length);
+  let cursor = 0;
+  const workers = new Array(Math.min(limit, shards.length)).fill(0).map(async () => {
+    for (;;) {
+      const i = cursor++;
+      if (i >= shards.length) return;
+      const shard = shards[i];
+      const uri = await fetchShard(base, shard);
+      out[i] = { shard, uri };
+      onBytes(shard.size);
+    }
+  });
+  await Promise.all(workers);
+  return out;
+}
+
+/** 挂上若干分片 → 一个事务里替换对应的行 → 卸下分片 → 删除临时文件 */
+async function mergeBatch(
+  db: any,
+  entries: Array<{ shard: ShardInfo; uri: string }>,
+): Promise<void> {
+  const aliases: string[] = [];
+  try {
+    for (let i = 0; i < entries.length; i++) {
+      const uri = entries[i].uri;
+      const fsPath = uri.startsWith('file://') ? uri.slice(7) : uri;
+      const alias = 'shard_src_' + i;
+      await db.execAsync('ATTACH DATABASE \'' + fsPath + '\' AS ' + alias);
+      aliases.push(alias);
+    }
+    // ATTACH 必须在事务之外完成：SQLite 不允许在事务中 ATTACH
+    await db.execAsync('BEGIN');
+    try {
+      for (const e of entries) {
+        await db.runAsync('delete from item_panel where shard = ?', e.shard.key);
+      }
+      for (let i = 0; i < entries.length; i++) {
+        await db.execAsync(
+          'insert into item_panel (item_name, item_id, item_meta, has_nbt, dname, icon, shard) '
+          + 'select item_name, item_id, item_meta, has_nbt, dname, icon, shard from '
+          + aliases[i] + '.item_panel',
+        );
+      }
+      await db.execAsync('COMMIT');
+    } catch (e) {
+      await db.execAsync('ROLLBACK').catch(() => undefined);
+      throw e;
+    }
+  } finally {
+    for (const alias of aliases) {
+      await db.execAsync('DETACH DATABASE ' + alias).catch(() => undefined);
+    }
+    for (const e of entries) {
+      await FileSystem.deleteAsync(e.uri, { idempotent: true }).catch(() => undefined);
+    }
+  }
+}
+
+/** 分批下载并合并；每批一个事务，中断时只回滚该批 */
+async function mergeAllShards(
+  db: any,
+  base: string,
+  shards: ShardInfo[],
+  onBytes: (bytes: number) => void,
+): Promise<void> {
+  for (let i = 0; i < shards.length; i += SHARD_ATTACH_BATCH) {
+    const batch = shards.slice(i, i + SHARD_ATTACH_BATCH);
+    const entries = await downloadShards(base, batch, 4, onBytes);
+    await mergeBatch(db, entries);
+  }
+}
+
+/** 主库的 item_panel 有没有 shard 列（有才做增量更新，没有就整库重建） */
+async function hasShardColumn(dbName: string): Promise<boolean> {
+  const db = await openDatabaseAsync(dbName);
+  try {
+    const cols = await db.getAllAsync<{ name: string }>('pragma table_info(item_panel)');
+    return cols.some((c) => c.name === 'shard');
+  } catch {
+    return false;
+  } finally {
+    await db.closeAsync();
+  }
+}
+
+/**
+ * 按分片装物品库。
+ *
+ * 首次安装或本地库不是分片格式：下载全部分片，拼成一个新库再切换。
+ * 之后只下载变动的分片，分批在一个事务里删掉旧分片对应的行、插入新行 ——
+ * 每批独立提交，中断时只丢这一批；分片索引只在全部成功后落盘，
+ * 所以下次重跑会把未落盘的批再处理一遍（按 shard 整片删除再插入，可重复执行）。
+ *
+ * 运行时读路径不变：仍是同一个 item_panel 表与同一套索引，查询性能与整包模式一致。
+ */
+async function installSharded(
+  info: IconPackInfo,
+  onProgress: (written: number, total: number) => void,
+): Promise<void> {
+  const shards = info.shards ?? [];
+  if (!shards.length) throw new Error('清单里没有分片');
+  const base = getManifestUrl();
+  const totalBytes = shards.reduce((n, s) => n + s.size, 0) || 1;
+  let doneBytes = 0;
+  const report = (bytes: number) => {
+    doneBytes += bytes;
+    onProgress(doneBytes, totalBytes);
+  };
+
+  await FileSystem.makeDirectoryAsync(DB_DIR, { intermediates: true }).catch(() => undefined);
+  await cleanupShardTemps();
+
+  const activeName = getActiveName('items');
+  const local = await localShardMap();
+  const canIncremental =
+    !!activeName
+    && activeName !== builtinName('items')
+    && Object.keys(local).length > 0
+    && (await hasShardColumn(activeName));
+
+  const nextIndex: Record<string, string> = {};
+  for (const s of shards) nextIndex[s.key] = s.sha256;
+
+  if (canIncremental) {
+    const active = activeName!;
+    const remote = new Set(shards.map((s) => s.key));
+    const changed = shards.filter((s) => local[s.key] !== s.sha256);
+    const removed = Object.keys(local).filter((k) => !remote.has(k));
+    if (!changed.length && !removed.length) {
+      // 分片没变，只把版本信息更新一下
+      const stat = await FileSystem.getInfoAsync(DB_DIR + active);
+      setActiveName('items', active, {
+        version: info.version,
+        sha256: info.sha256,
+        size: stat.exists && !stat.isDirectory ? stat.size : 0,
+      });
+      return;
+    }
+
+    const db = await openDatabaseAsync(active);
+    try {
+      // 已经下线的分片：只删行，没有新内容要插
+      for (let i = 0; i < removed.length; i += SHARD_ATTACH_BATCH) {
+        const keys = removed.slice(i, i + SHARD_ATTACH_BATCH);
+        await db.execAsync('BEGIN');
+        try {
+          for (const key of keys) {
+            await db.runAsync('delete from item_panel where shard = ?', key);
+          }
+          await db.execAsync('COMMIT');
+        } catch (e) {
+          await db.execAsync('ROLLBACK').catch(() => undefined);
+          throw e;
+        }
+      }
+      await mergeAllShards(db, base, changed, report);
+      const row = await db.getFirstAsync<{ c: number }>('select count(*) as c from item_panel');
+      if (info.rows && row && row.c !== info.rows) {
+        // 增量结果与清单不符：丢掉分片索引，下次强制全量重建
+        await FileSystem.deleteAsync(SHARD_INDEX_FILE, { idempotent: true });
+        throw new Error('物品库行数不符：' + row.c + ' != ' + info.rows + '，下次将全量重建');
+      }
+    } finally {
+      await db.closeAsync();
+    }
+
+    await writeShardIndex({ fingerprint: info.sha256, shards: nextIndex });
+    const stat = await FileSystem.getInfoAsync(DB_DIR + active);
+    setActiveName('items', active, {
+      version: info.version,
+      sha256: info.sha256,
+      size: stat.exists && !stat.isDirectory ? stat.size : 0,
+    });
+    await cleanupShardTemps();
+    return;
+  }
+
+  // 全量：下载所有分片 → 拼成一个新库 → 切换
+  const shortSha = info.sha256.slice(0, 12);
+  const targetName = 'items-' + shortSha + '.db';
+  const tmpName = 'items-' + shortSha + '.part.db';
+  const targetUri = DB_DIR + targetName;
+  const tmpUri = DB_DIR + tmpName;
+  await FileSystem.deleteAsync(tmpUri, { idempotent: true });
+  await FileSystem.deleteAsync(targetUri, { idempotent: true });
+
+  const db = await openDatabaseAsync(tmpName);
+  try {
+    await db.execAsync('PRAGMA journal_mode = OFF');
+    await db.execAsync('PRAGMA synchronous = OFF');
+    await db.execAsync(
+      'CREATE TABLE item_panel (id INT, item_name NUM, item_id NUM, item_meta NUM, '
+      + 'has_nbt NUM, dname NUM, icon NUM, shard TEXT)',
+    );
+    await mergeAllShards(db, base, shards, report);
+    const row = await db.getFirstAsync<{ c: number }>('select count(*) as c from item_panel');
+    if (!row || row.c === 0) throw new Error('物品库为空，已丢弃');
+    if (info.rows && row.c !== info.rows) {
+      throw new Error('物品库行数不符：' + row.c + ' != ' + info.rows);
+    }
+    // 索引在插入完成后建，比边插边维护快得多
+    await db.execAsync('CREATE INDEX idx_item ON item_panel(item_name, item_meta)');
+    await db.execAsync('CREATE INDEX idx_item_dname ON item_panel(item_name, item_meta, dname)');
+    const check = await db.getFirstAsync<{ quick_check: string }>('pragma quick_check(1)');
+    if (check && check.quick_check !== 'ok') {
+      throw new Error('物品库完整性检查失败：' + check.quick_check);
+    }
+  } catch (e) {
+    await db.closeAsync().catch(() => undefined);
+    await FileSystem.deleteAsync(tmpUri, { idempotent: true });
+    await cleanupShardTemps();
+    throw e;
+  }
+  await db.closeAsync();
+
+  await FileSystem.deleteAsync(targetUri, { idempotent: true });
+  await FileSystem.moveAsync({ from: tmpUri, to: targetUri });
+
+  await writeShardIndex({ fingerprint: info.sha256, shards: nextIndex });
+
+  const stat = await FileSystem.getInfoAsync(targetUri);
+  setActiveName('items', targetName, {
+    version: info.version,
+    sha256: info.sha256,
+    size: stat.exists && !stat.isDirectory ? stat.size : 0,
+  });
+  await cleanupShardTemps();
   await cleanupOldPacks(PACK_KINDS.map((k) => getActiveName(k)).filter((n): n is string => !!n));
 }
 

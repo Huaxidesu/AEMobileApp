@@ -3,8 +3,10 @@
 | 仓库 | 是什么 |
 |---|---|
 | [AEMobile](https://github.com/Huaxidesu/AEMobile) | 服务端 mod：AE 监控器、TCP 服务、图标导出命令 |
-| **[AEMobileApp](https://github.com/Huaxidesu/AEMobileApp)** | 手机端 App（本仓库）：AE 监控、物品 / 流体 / 源质终端 |
+| **[AEMobileApp](https://github.com/Huaxidesu/AEMobileApp)** | 手机端 App（本仓库）：AE 监控、物品 / 流体 / 源质终端、公屏聊天 |
 | [AEMobileIcoOutput](https://github.com/Huaxidesu/AEMobileIcoOutput) | 图标库维护包：导出、建库、出包脚本 |
+| [AEMobileBridge](https://github.com/Huaxidesu/AEMobileBridge) | 代理插件（BungeeCord）：App 命令桥、TAB 样式下发、超长聊天守卫 |
+| [AEMobileChat](https://github.com/Huaxidesu/AEMobileChat) | 聊天增强与跨服转发 mod：富文本格式化、跨服转发、成就公告 |
 
 在手机上监控 GTNH 服务器里的 AE 网络和合成 CPU，查看各玩家的活动并直接派发合成任务。
 
