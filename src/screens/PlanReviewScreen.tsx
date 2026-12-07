@@ -16,6 +16,7 @@ import { themedStyles, useTheme, radius, spacing, card } from '../theme';
 import { Chip, EmptyState, ItemIcon, PrimaryButton, ProgressBar } from '../components';
 import { showToast } from '../toast';
 import { useCraftTracks } from '../crafttrack';
+import { buildStartParams } from '../craftrequest';
 
 interface Row {
   key: string;
@@ -181,16 +182,19 @@ export default function PlanReviewScreen({ route, navigation }: any) {
     }
     setSubmitting(true);
     try {
-      const resp = await apiRequest<string>(config, 'start', {
-        ...(config.mainnet ?? {}),
-        item: request.item,
-        meta: request.meta,
-        nbt: request.nbt,
-        count: request.count,
-        cpuId,
-        allowMissing,
-        lite: request.lite ?? -1,
-      });
+      const resp = await apiRequest<string>(
+        config,
+        'start',
+        buildStartParams(config, {
+          item: request.item,
+          meta: request.meta,
+          nbt: request.nbt,
+          count: request.count,
+          cpuId,
+          allowMissing,
+          lite: request.lite ?? -1,
+        }),
+      );
       if (resp.succeed) {
         // 记进追踪列表：之后靠 CPU 列表流判断完成，并在完成时发通知
         const targetCpu = allCpus.find((c) => c.idx === cpuId);
