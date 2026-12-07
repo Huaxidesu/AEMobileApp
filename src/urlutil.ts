@@ -2,13 +2,15 @@
 
 /**
  * 把用户填的地址规范成某个数据文件的直链。
- * 常见输入是 Gitea 的网页地址 `.../src/branch/main/ae`，需要换成 `.../raw/branch/main/ae`；
+ *
+ * 支持两种网页地址：Gitea 的 `.../src/branch/main/ae` 换成 `.../raw/branch/main/ae`，
+ * Gitee 的 `.../blob/main/ae` 换成 `.../raw/main/ae`。
  * 目录地址补上文件名，已经是 .json 的原样使用。
  */
 export function normalizeRepoUrl(input: string, fileName: string): string {
   let url = input.trim().replace(/\/+$/, '');
   if (!url) return '';
-  url = url.replace('/src/branch/', '/raw/branch/');
+  url = url.replace('/src/branch/', '/raw/branch/').replace('/blob/', '/raw/');
   if (!/\.json$/i.test(url)) url = `${url}/${fileName}`;
   return url;
 }
