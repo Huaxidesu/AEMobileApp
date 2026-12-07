@@ -15,6 +15,7 @@ import { readCache, scopeKey, writeCache } from '../cache';
 import { themedStyles, useTheme, radius, spacing, card } from '../theme';
 import { Chip, EmptyState, ItemIcon, PrimaryButton, ProgressBar } from '../components';
 import { showToast } from '../toast';
+import { useCraftTracks } from '../crafttrack';
 
 interface Row {
   key: string;
@@ -49,6 +50,7 @@ export default function PlanReviewScreen({ route, navigation }: any) {
   const { colors } = useTheme();
   const db = useSQLiteContext();
   const { config } = useConfig();
+  const { addTrack } = useCraftTracks();
   const plan = route.params.plan as CraftPlan;
   /** lite 与计划阶段用的是同一个值：-1 跟随网络默认 / 0 关闭 / 1 开启 */
   const request = route.params.request as { item: string; meta: number; nbt: string; count: number; dname: string | null; icon: string | null; lite?: number };
@@ -190,6 +192,18 @@ export default function PlanReviewScreen({ route, navigation }: any) {
         lite: request.lite ?? -1,
       });
       if (resp.succeed) {
+        // 记进追踪列表：之后靠 CPU 列表流判断完成，并在完成时发通知
+        const targetCpu = allCpus.find((c) => c.idx === cpuId);
+        addTrack({
+          item: request.item,
+          meta: request.meta,
+          nbt: request.nbt,
+          dname: request.dname,
+          icon: request.icon,
+          count: request.count,
+          cpuIdx: cpuId,
+          cpuName: targetCpu?.cpuName ?? '',
+        });
         showToast('合成任务已提交', 'ok');
         navigation.popToTop();
       } else {

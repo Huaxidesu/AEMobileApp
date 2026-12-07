@@ -26,6 +26,7 @@ import AboutScreen from './screens/AboutScreen';
 import LayoutScreen from './screens/LayoutScreen';
 import ThemeScreen from './screens/ThemeScreen';
 import QuantityKeysScreen from './screens/QuantityKeysScreen';
+import TracksScreen from './screens/TracksScreen';
 
 /**
  * 监控页懒加载：它依赖 echarts（约 1MB JS）+ react-native-echarts，
@@ -158,6 +159,7 @@ export default function RootNavigator() {
         <Stack.Screen name="CacheDetail" component={CacheScreen} options={subHeader('存储与缓存', colors)} />
         <Stack.Screen name="Layout" component={LayoutScreen} options={subHeader('界面布局', colors)} />
         <Stack.Screen name="QuantityKeys" component={QuantityKeysScreen} options={subHeader('下单快捷键', colors)} />
+        <Stack.Screen name="Tracks" component={TracksScreen} options={subHeader('合成追踪', colors)} />
         <Stack.Screen name="Theme" component={ThemeScreen} options={subHeader('主题', colors)} />
         <Stack.Screen name="About" component={AboutScreen} options={subHeader('关于', colors)} />
       </Stack.Navigator>
