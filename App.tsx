@@ -16,6 +16,7 @@ import { ThemeProvider } from './src/theme';
 import { GridProvider } from './src/gridprefs';
 import { ChatPrefsProvider } from './src/chatprefs';
 import { QuantityProvider } from './src/quantityprefs';
+import { CraftPrefsProvider } from './src/craftprefs';
 import { getAuxSignature, resolveActiveDb, subscribeActiveDb } from './src/iconpack';
 import { clearDbCaches } from './src/db';
 import { attachAux, ensureNameIndex } from './src/dbs';
@@ -44,7 +45,9 @@ export default function App() {
           <GridProvider>
             <ChatPrefsProvider>
               <QuantityProvider>
-                <AppBody />
+                <CraftPrefsProvider>
+                  <AppBody />
+                </CraftPrefsProvider>
               </QuantityProvider>
             </ChatPrefsProvider>
           </GridProvider>

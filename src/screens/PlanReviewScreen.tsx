@@ -32,13 +32,17 @@ interface Row {
   nbt?: string | null;
 }
 
-/** 一台 CPU 相对本次任务的状态 */
-type CpuStatus = 'ok' | 'busy' | 'small';
+/**
+ * 一台 CPU 相对本次任务的状态。
+ * merge 表示它正在做同一种东西，AE2 会把这次下单并进那个任务（官方 mergeJob），而不是新建一个。
+ */
+type CpuStatus = 'ok' | 'busy' | 'small' | 'merge';
 
 const STATUS_LABEL: Record<CpuStatus, string> = {
   ok: '可用',
   busy: '忙碌',
   small: '容量不足',
+  merge: '可合并',
 };
 
 export default function PlanReviewScreen({ route, navigation }: any) {
@@ -46,7 +50,8 @@ export default function PlanReviewScreen({ route, navigation }: any) {
   const db = useSQLiteContext();
   const { config } = useConfig();
   const plan = route.params.plan as CraftPlan;
-  const request = route.params.request as { item: string; meta: number; nbt: string; count: number; dname: string | null; icon: string | null };
+  /** lite 与计划阶段用的是同一个值：-1 跟随网络默认 / 0 关闭 / 1 开启 */
+  const request = route.params.request as { item: string; meta: number; nbt: string; count: number; dname: string | null; icon: string | null; lite?: number };
 
   const rows: Row[] = useMemo(
     () =>
@@ -91,12 +96,18 @@ export default function PlanReviewScreen({ route, navigation }: any) {
 
   const statusOf = useCallback(
     (c: CraftingCPUInfo): CpuStatus => {
-      if (c.item != null) return 'busy';
       // AE2 的 storage 是可用存储字节数，装得下才能接这个任务
-      if (c.storage < needBytes) return 'small';
+      const fits = c.storage >= needBytes;
+      if (c.item != null) {
+        // 与服务端同一个判据：AE2 在 CPU 忙、最终产物同类型、剩余存储够时会把任务并进去
+        // （CraftingCPUCluster.submitJob 内部的 mergeJob，isSameType 只比物品与 meta）
+        const sameType = c.item === request.item && c.meta === request.meta;
+        return sameType && fits ? 'merge' : 'busy';
+      }
+      if (!fits) return 'small';
       return 'ok';
     },
-    [needBytes],
+    [needBytes, request.item, request.meta],
   );
 
   /** 可用的 CPU，按 idx 从小到大（也就是界面上从上到下） */
@@ -176,6 +187,7 @@ export default function PlanReviewScreen({ route, navigation }: any) {
         count: request.count,
         cpuId,
         allowMissing,
+        lite: request.lite ?? -1,
       });
       if (resp.succeed) {
         showToast('合成任务已提交', 'ok');
@@ -317,7 +329,8 @@ export default function PlanReviewScreen({ route, navigation }: any) {
               </TouchableOpacity>
             </View>
             <Text style={{ color: colors.textFaint, fontSize: 11, marginBottom: spacing.s }}>
-              本次任务需要 {formatItemCount(needBytes)} 字节。自动分配会从上往下选第一台「空闲且装得下」的 CPU。
+              本次任务需要 {formatItemCount(needBytes)} 字节。自动分配会从上往下选第一台「空闲且装得下」的 CPU；
+              标着「可合并」的 CPU 正在做同一种东西，选中它会把这次下单并入那个任务。
             </Text>
 
             {sortedAll.length === 0 ? (
@@ -333,7 +346,8 @@ export default function PlanReviewScreen({ route, navigation }: any) {
               >
                 {sortedAll.map((c) => {
                 const st = statusOf(c);
-                const disabled = st !== 'ok';
+                // 空闲与「可合并」都能选：合并交给 AE2 自己处理，App 只是把忙碌的同类 CPU 放出来
+                const disabled = st !== 'ok' && st !== 'merge';
                 const active = cpuId === c.idx;
                 return (
                   <TouchableOpacity
@@ -351,9 +365,17 @@ export default function PlanReviewScreen({ route, navigation }: any) {
                     }}
                   >
                     <Ionicons
-                      name={st === 'busy' ? 'time-outline' : st === 'small' ? 'alert-circle-outline' : 'hardware-chip'}
+                      name={
+                        st === 'merge'
+                          ? 'git-merge-outline'
+                          : st === 'busy'
+                          ? 'time-outline'
+                          : st === 'small'
+                          ? 'alert-circle-outline'
+                          : 'hardware-chip'
+                      }
                       size={18}
-                      color={st === 'ok' ? (active ? colors.accent : colors.textDim) : colors.bad}
+                      color={st === 'merge' ? colors.accent : st === 'ok' ? (active ? colors.accent : colors.textDim) : colors.bad}
                     />
                     <View style={{ flex: 1 }}>
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.s }}>
@@ -361,7 +383,9 @@ export default function PlanReviewScreen({ route, navigation }: any) {
                           #{c.idx} {c.cpuName}
                         </Text>
                         {st !== 'ok' ? (
-                          <Text style={{ color: colors.bad, fontSize: 10, fontWeight: '700' }}>{STATUS_LABEL[st]}</Text>
+                          <Text style={{ color: st === 'merge' ? colors.accent : colors.bad, fontSize: 10, fontWeight: '700' }}>
+                            {STATUS_LABEL[st]}
+                          </Text>
                         ) : active && !manual ? (
                           <Text style={{ color: colors.accent, fontSize: 10, fontWeight: '700' }}>自动</Text>
                         ) : null}

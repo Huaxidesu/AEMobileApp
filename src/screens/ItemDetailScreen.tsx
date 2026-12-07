@@ -7,16 +7,19 @@ import { useConfig } from '../config';
 import { CraftPlan, formatItemCount, request } from '../api';
 import { resolveItem } from '../db';
 import { themedStyles, useTheme, radius, spacing, card } from '../theme';
-import { Chip, FieldLabel, ItemIcon, PrimaryButton, GhostButton, StyledInput } from '../components';
+import { Chip, FieldLabel, ItemIcon, PrimaryButton, GhostButton, Segmented, StyledInput } from '../components';
 import { showToast } from '../toast';
 import { applyOp, formatShort, isValidQuantity, parseQuantity } from '../quantity';
 import { useQuantityPrefs } from '../quantityprefs';
+import { useCraftPrefs } from '../craftprefs';
+import { liteToWire } from '../craftopts';
 
 export default function ItemDetailScreen({ route, navigation }: any) {
   const { colors } = useTheme();
   const db = useSQLiteContext();
   const { config } = useConfig();
   const { prefs: qtyPrefs } = useQuantityPrefs();
+  const { prefs: craftPrefs, setLite } = useCraftPrefs();
   const raw = route.params.item as { item_name?: string; name?: string; meta: number; nbt?: string; count: number; craftable: boolean };
   const itemName = raw.name ?? raw.item_name ?? '';
   const resolved = useMemo(() => resolveItem(db, { name: itemName, meta: raw.meta, nbt: raw.nbt }), [raw]);
@@ -76,6 +79,8 @@ export default function ItemDetailScreen({ route, navigation }: any) {
           meta: resolved.original_meta ?? resolved.meta,
           nbt: resolved.nbt ?? '',
           count,
+          // 轻量合成三态：-1 跟随网络默认（与游戏内面板一致），0 关闭，1 开启
+          lite: liteToWire(craftPrefs.lite),
         },
         (body) => {
           const m = /resolved:s*(d+)/.exec(String(body));
@@ -102,6 +107,7 @@ export default function ItemDetailScreen({ route, navigation }: any) {
           meta: resolved.original_meta ?? resolved.meta,
           nbt: resolved.nbt ?? '',
           count,
+          lite: liteToWire(craftPrefs.lite),
           dname: resolved.dname,
           icon: resolved.icon,
         },
@@ -166,6 +172,25 @@ export default function ItemDetailScreen({ route, navigation }: any) {
           {opRow(qtyPrefs.mul, 'mul', 'mul')}
           {opRow(qtyPrefs.addSmall, 'add', 'add')}
           {opRow(qtyPrefs.addLarge, 'add', 'big')}
+
+          <View style={{ gap: 4, marginTop: spacing.s }}>
+            <FieldLabel text="轻量合成" />
+            <Segmented
+              options={[
+                { key: 'auto', label: '跟随网络' },
+                { key: 'on', label: '开启' },
+                { key: 'off', label: '关闭' },
+              ]}
+              value={craftPrefs.lite}
+              onChange={setLite}
+            />
+            <Text style={{ color: colors.textFaint, fontSize: 11 }}>
+              「跟随网络」与游戏内合成面板的开关是同一个：读 AE2 维护的网络默认值。
+              开启后由 AE2 的快速计划计算，大订单可以在秒级出结果；
+              但它是近似算法（不支持替换、不支持通道样板、同一产物有多个样板时只取一份），
+              结果可能与完整计划不同。
+            </Text>
+          </View>
 
           <Text style={{ color: colors.textFaint, fontSize: 11 }}>
             按钮都是对当前数值做运算，连点会叠加。后缀不区分大小写：k = 千，m = 百万，g = 十亿，t = 万亿。
