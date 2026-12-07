@@ -115,6 +115,13 @@ export default function SettingsScreen({ navigation }: any) {
             }
           />
           <SettingsRow
+            icon="calculator"
+            label="下单快捷键"
+            value="三排数值"
+            detail="合成下单页的 ×1 ×2 / +1 +64 / +1k +1M 等按钮，可自定义"
+            onPress={() => navigation.navigate('QuantityKeys')}
+          />
+          <SettingsRow
             icon="color-palette"
             label="主题"
             value={mode === 'custom' ? '自定义' : mode === 'light' ? '浅色' : '深色'}
