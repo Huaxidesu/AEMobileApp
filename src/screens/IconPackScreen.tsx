@@ -95,6 +95,8 @@ export default function IconPackScreen() {
         'ok',
       );
     } catch (e: any) {
+      // toast 一闪而过、logcat 里也难定位，这里把完整异常一并写进控制台
+      console.error('[iconpack] 下载并安装失败', e?.message);
       showToast(e?.message ?? '更新失败', 'bad');
     } finally {
       setInstalling(false);
