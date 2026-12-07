@@ -13,6 +13,7 @@ import { applyOp, formatShort, isValidQuantity, parseQuantity } from '../quantit
 import { useQuantityPrefs } from '../quantityprefs';
 import { useCraftPrefs } from '../craftprefs';
 import { liteToWire } from '../craftopts';
+import { buildPlanParams } from '../craftrequest';
 
 export default function ItemDetailScreen({ route, navigation }: any) {
   const { colors } = useTheme();
@@ -73,15 +74,14 @@ export default function ItemDetailScreen({ route, navigation }: any) {
       const resp = await request<CraftPlan>(
         config,
         'plan',
-        {
-          ...(config.mainnet ?? {}),
+        buildPlanParams(config, {
           item: resolved.original_name ?? resolved.name,
           meta: resolved.original_meta ?? resolved.meta,
           nbt: resolved.nbt ?? '',
           count,
           // 轻量合成三态：-1 跟随网络默认（与游戏内面板一致），0 关闭，1 开启
           lite: liteToWire(craftPrefs.lite),
-        },
+        }),
         (body) => {
           const m = /resolved:s*(d+)/.exec(String(body));
           if (m) setResolvedCount(parseInt(m[1], 10));
