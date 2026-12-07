@@ -21,3 +21,12 @@ export function sanitizeLiteMode(raw: unknown): LiteMode {
   if (raw === 'off' || raw === 0) return 'off';
   return 'auto';
 }
+/**
+ * 布尔开关的容错读取：存储里只有明确写了 `false` 才算关闭，
+ * 其余（缺失、脏值、旧版本没这个字段）都用调用方给的默认值。
+ */
+export function sanitizeFlag(raw: unknown, fallback: boolean): boolean {
+  if (raw === false) return false;
+  if (raw === true) return true;
+  return fallback;
+}

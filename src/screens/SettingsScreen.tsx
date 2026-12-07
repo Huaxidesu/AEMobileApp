@@ -15,6 +15,9 @@ import { themedStyles, useTheme, spacing } from '../theme';
 import { SettingsGroup, SettingsRow, StatusDot } from '../components';
 import { useGrid } from '../gridprefs';
 import { useChatPrefs } from '../chatprefs';
+import { useCraftPrefs } from '../craftprefs';
+import { useCraftTracks } from '../crafttrack';
+import { ensureNotifyPermission, keepAliveSupported } from '../nativekeep';
 
 export default function SettingsScreen({ navigation }: any) {
   const { colors, mode } = useTheme();
@@ -23,6 +26,8 @@ export default function SettingsScreen({ navigation }: any) {
   const { config, complete, accountName, guest } = useConfig();
   const { name: chatName } = useChat();
   const { prefs: chatPrefs } = useChatPrefs();
+  const craftPrefsAll = useCraftPrefs();
+  const { runningCount, tracks } = useCraftTracks();
   const insets = useSafeAreaInsets();
   const [cacheBytes, setCacheBytes] = useState<number | null>(null);
   const [cacheCount, setCacheCount] = useState(0);
@@ -89,6 +94,68 @@ export default function SettingsScreen({ navigation }: any) {
             detail={shortUrlLabel(getServerListUrl())}
             onPress={() => navigation.navigate('ServerList')}
             divider={false}
+          />
+        </SettingsGroup>
+
+        <SettingsGroup
+          title="合成"
+          footnote={
+            keepAliveSupported()
+              ? '保活与提醒只影响本机：有订单在跟时保持连接，完成后发一条通知。若收不到提醒，请把本应用加入电池优化与自启动白名单'
+              : '当前构建未带原生保活模块，只能在前台收到提醒'
+          }
+        >
+          <SettingsRow
+            icon="list"
+            label="合成追踪"
+            value={runningCount > 0 ? `进行中 ${runningCount}` : `共 ${tracks.length} 条`}
+            detail="记录你自己下的订单，按合成 CPU 的状态判断完成"
+            onPress={() => navigation.navigate('Tracks')}
+          />
+          <SettingsRow
+            icon="pulse"
+            label="AE 连接保活"
+            detail={
+              craftPrefsAll.prefs.keepAlive
+                ? '有订单在跟时挂前台通知，锁屏也能收到完成提醒'
+                : '关闭后 App 被系统回收就收不到提醒'
+            }
+            onPress={() => craftPrefsAll.setKeepAlive(!craftPrefsAll.prefs.keepAlive)}
+            right={
+              <Switch
+                value={craftPrefsAll.prefs.keepAlive}
+                onValueChange={(v) => craftPrefsAll.setKeepAlive(v)}
+                trackColor={{ false: colors.surfaceHigh, true: colors.accent }}
+                thumbColor={craftPrefsAll.prefs.keepAlive ? colors.bg : colors.textDim}
+              />
+            }
+          />
+          <SettingsRow
+            icon="notifications-outline"
+            label="完成提醒"
+            detail={craftPrefsAll.prefs.notify ? '订单完成或未确认时发系统通知' : '关闭后只在追踪页里看结果'}
+            onPress={async () => {
+              const next = !craftPrefsAll.prefs.notify;
+              if (next) {
+                const ok = await ensureNotifyPermission();
+                if (!ok) {
+                  Alert.alert('通知权限未开启', '系统里关闭了本应用的通知权限，开了也不会弹出提醒。请到系统设置里允许通知。');
+                }
+              }
+              craftPrefsAll.setNotify(next);
+            }}
+            divider={false}
+            right={
+              <Switch
+                value={craftPrefsAll.prefs.notify}
+                onValueChange={async (v) => {
+                  if (v) await ensureNotifyPermission();
+                  craftPrefsAll.setNotify(v);
+                }}
+                trackColor={{ false: colors.surfaceHigh, true: colors.accent }}
+                thumbColor={craftPrefsAll.prefs.notify ? colors.bg : colors.textDim}
+              />
+            }
           />
         </SettingsGroup>
 

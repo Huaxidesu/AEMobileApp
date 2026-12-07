@@ -1,0 +1,56 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { advanceTrack, TRACK_MISS_LIMIT } from '../src/crafttracklogic.ts';
+
+const base = { state: 'running' as const, seenBusy: false, misses: 0, item: 'minecraft:stick', meta: 0 };
+const cpuOf = (item: string | null, meta = 0, remainingCount = 100) => ({ item, meta, remainingCount });
+
+test('提交后 CPU 还没接过任务时继续等', () => {
+  const r = advanceTrack(base, cpuOf(null));
+  assert.equal(r.state, 'running');
+  assert.equal(r.seenBusy, false);
+});
+
+test('看到任务在跑之后记录 seenBusy', () => {
+  const r = advanceTrack(base, cpuOf('minecraft:stick'));
+  assert.equal(r.state, 'running');
+  assert.equal(r.seenBusy, true);
+});
+
+test('任务清零判完成', () => {
+  const r = advanceTrack({ ...base, seenBusy: true }, cpuOf('minecraft:stick', 0, 0));
+  assert.equal(r.state, 'done');
+});
+
+test('跑过之后 CPU 转空闲判完成', () => {
+  const r = advanceTrack({ ...base, seenBusy: true }, cpuOf(null));
+  assert.equal(r.state, 'done');
+});
+
+test('跑过之后 CPU 换成别的任务判完成', () => {
+  const r = advanceTrack({ ...base, seenBusy: true }, cpuOf('minecraft:diamond'));
+  assert.equal(r.state, 'done');
+});
+
+test('没跑过就换了别的任务算失败', () => {
+  let r = advanceTrack(base, cpuOf('minecraft:diamond'));
+  for (let i = 1; i < TRACK_MISS_LIMIT; i++) r = advanceTrack(r, cpuOf('minecraft:diamond'));
+  assert.equal(r.state, 'failed');
+});
+
+test('CPU 暂时不在列表里先不计失败', () => {
+  const r = advanceTrack(base, null);
+  assert.equal(r.state, 'running');
+  assert.equal(r.misses, 1);
+});
+
+test('连续多帧找不到 CPU 才判失败', () => {
+  let r = advanceTrack(base, null);
+  for (let i = 1; i < TRACK_MISS_LIMIT; i++) r = advanceTrack(r, null);
+  assert.equal(r.state, 'failed');
+});
+
+test('已经结束的记录不再变化', () => {
+  const r = advanceTrack({ ...base, state: 'done' }, cpuOf(null));
+  assert.equal(r.state, 'done');
+});
