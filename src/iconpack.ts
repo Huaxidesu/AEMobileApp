@@ -4,7 +4,7 @@ import * as FileSystem from 'expo-file-system';
 import * as SecureStore from 'expo-secure-store';
 import { Asset } from 'expo-asset';
 import { openDatabaseAsync } from 'expo-sqlite';
-import { gunzip } from 'fflate';
+import { gunzipSync } from 'fflate';
 import { Buffer } from 'buffer';
 import { isValidHttpUrl, normalizeRepoUrl } from './urlutil';
 
@@ -543,13 +543,18 @@ async function localShardMap(): Promise<Record<string, string>> {
   return index?.shards ?? {};
 }
 
-/** 把 gz 文件读出来解压，再以 base64 写回另一个文件；返回解压后的字节数 */
+/**
+ * 把 gz 文件读出来解压，再以 base64 写回另一个文件；返回解压后的字节数。
+ *
+ * 必须用同步版 gunzipSync：fflate 的异步 API（gunzip）内部会 new Worker()，
+ * 而 React Native 没有 Worker 全局对象，直接抛
+ * 「Property 'Worker' doesn't exist」，整套分片下载在第一个分片就中断。
+ * 分片本身只有几百 KB 到几 MB，同步解压的阻塞可以接受。
+ */
 async function gunzipToFile(fromUri: string, toUri: string): Promise<number> {
   const b64 = await FileSystem.readAsStringAsync(fromUri, { encoding: 'base64' as any });
   const packed = new Uint8Array(Buffer.from(b64, 'base64'));
-  const raw = await new Promise<Uint8Array>((resolve, reject) => {
-    gunzip(packed, (err, out) => (err ? reject(err) : resolve(out)));
-  });
+  const raw = gunzipSync(packed);
   await FileSystem.writeAsStringAsync(toUri, Buffer.from(raw).toString('base64'), {
     encoding: 'base64' as any,
   });
@@ -559,23 +564,35 @@ async function gunzipToFile(fromUri: string, toUri: string): Promise<number> {
 /** 分片临时文件统一带这个前缀，便于一次清干净 */
 const SHARD_TMP_PREFIX = 'shard-';
 
+/**
+ * 分片解压出来的临时库必须与主库同目录（documentDirectory/SQLite）。
+ *
+ * 放在 cacheDirectory 时 ATTACH 会报 disk I/O error：两个目录虽然同在一块磁盘上，
+ * 但 cache 目录由系统管理、随时可能被清理，SQLite 为被附着的库创建日志文件时失败。
+ * 表现在「下载全部完成、进度到 97% 后失败」，就是这个错误。
+ */
+function shardTempDir(): string {
+  return DB_DIR;
+}
+
 async function cleanupShardTemps(): Promise<void> {
-  const dir = FileSystem.cacheDirectory;
-  if (!dir) return;
-  try {
-    for (const f of await FileSystem.readDirectoryAsync(dir)) {
-      if (f.startsWith(SHARD_TMP_PREFIX)) {
-        await FileSystem.deleteAsync(dir + f, { idempotent: true });
+  for (const dir of [shardTempDir(), FileSystem.cacheDirectory]) {
+    if (!dir) continue;
+    try {
+      for (const f of await FileSystem.readDirectoryAsync(dir)) {
+        if (f.startsWith(SHARD_TMP_PREFIX)) {
+          await FileSystem.deleteAsync(dir + f, { idempotent: true });
+        }
       }
+    } catch {
+      // 目录读不到就交给系统清理
     }
-  } catch {
-    // 缓存目录读不到就交给系统清理
   }
 }
 
 /** 下载并解压一个分片，返回本地 sqlite 文件的 URI */
 async function fetchShard(base: string, shard: ShardInfo): Promise<string> {
-  const dir = FileSystem.cacheDirectory!;
+  const dir = shardTempDir();
   const gzUri = dir + SHARD_TMP_PREFIX + shard.key + '.db.gz';
   const dbUri = dir + SHARD_TMP_PREFIX + shard.key + '.db';
   await FileSystem.deleteAsync(gzUri, { idempotent: true });
@@ -608,7 +625,13 @@ async function downloadShards(
       const i = cursor++;
       if (i >= shards.length) return;
       const shard = shards[i];
-      const uri = await fetchShard(base, shard);
+      let uri: string;
+      try {
+        uri = await fetchShard(base, shard);
+      } catch (e: any) {
+        console.error('[iconpack] fetchShard 失败', i, shard.key, e?.message);
+        throw e;
+      }
       out[i] = { shard, uri };
       onBytes(shard.size);
     }
@@ -628,7 +651,12 @@ async function mergeBatch(
       const uri = entries[i].uri;
       const fsPath = uri.startsWith('file://') ? uri.slice(7) : uri;
       const alias = 'shard_src_' + i;
-      await db.execAsync('ATTACH DATABASE \'' + fsPath + '\' AS ' + alias);
+      try {
+        await db.execAsync('ATTACH DATABASE \'' + fsPath + '\' AS ' + alias);
+      } catch (e: any) {
+        console.error('[iconpack] ATTACH 失败', i, entries[i].shard.key, fsPath, e?.message);
+        throw e;
+      }
       aliases.push(alias);
     }
     // ATTACH 必须在事务之外完成：SQLite 不允许在事务中 ATTACH
@@ -669,7 +697,12 @@ async function mergeAllShards(
   for (let i = 0; i < shards.length; i += SHARD_ATTACH_BATCH) {
     const batch = shards.slice(i, i + SHARD_ATTACH_BATCH);
     const entries = await downloadShards(base, batch, 4, onBytes);
-    await mergeBatch(db, entries);
+    try {
+      await mergeBatch(db, entries);
+    } catch (e: any) {
+      console.error('[iconpack] 合并批次失败', i, e?.message);
+      throw e;
+    }
   }
 }
 
@@ -781,43 +814,58 @@ async function installSharded(
   // 全量：下载所有分片 → 拼成一个新库 → 切换
   const shortSha = info.sha256.slice(0, 12);
   const targetName = 'items-' + shortSha + '.db';
-  const tmpName = 'items-' + shortSha + '.part.db';
+  // 直接建在最终文件名上，不再用 .part 中转 + 移动：
+  // expo-sqlite 以文件名为键缓存连接，句柄关闭后移动文件会让缓存指向已失效的路径，
+  // 表现为「图标库打不开：Access to closed resource」。写满并自检通过之前不写 meta，
+  // 所以半成品不会被当成生效库。
   const targetUri = DB_DIR + targetName;
-  const tmpUri = DB_DIR + tmpName;
-  await FileSystem.deleteAsync(tmpUri, { idempotent: true });
   await FileSystem.deleteAsync(targetUri, { idempotent: true });
 
-  const db = await openDatabaseAsync(tmpName);
+  const db = await openDatabaseAsync(targetName);
   try {
-    await db.execAsync('PRAGMA journal_mode = OFF');
-    await db.execAsync('PRAGMA synchronous = OFF');
-    await db.execAsync(
-      'CREATE TABLE item_panel (id INT, item_name NUM, item_id NUM, item_meta NUM, '
-      + 'has_nbt NUM, dname NUM, icon NUM, shard TEXT)',
-    );
+    try {
+      await db.execAsync('PRAGMA journal_mode = OFF');
+      await db.execAsync('PRAGMA synchronous = OFF');
+      await db.execAsync(
+        'CREATE TABLE item_panel (id INT, item_name NUM, item_id NUM, item_meta NUM, '
+        + 'has_nbt NUM, dname NUM, icon NUM, shard TEXT)',
+      );
+    } catch (e: any) {
+      console.error('[iconpack] 建临时库失败', e?.message);
+      throw e;
+    }
     await mergeAllShards(db, base, shards, report);
     const row = await db.getFirstAsync<{ c: number }>('select count(*) as c from item_panel');
     if (!row || row.c === 0) throw new Error('物品库为空，已丢弃');
     if (info.rows && row.c !== info.rows) {
       throw new Error('物品库行数不符：' + row.c + ' != ' + info.rows);
     }
-    // 索引在插入完成后建，比边插边维护快得多
-    await db.execAsync('CREATE INDEX idx_item ON item_panel(item_name, item_meta)');
-    await db.execAsync('CREATE INDEX idx_item_dname ON item_panel(item_name, item_meta, dname)');
+    // 索引在插入完成后建，比边插边维护快得多。
+    // 建索引前必须把 journal 恢复：插入阶段为了快把 journal_mode 关成 OFF，
+    // 而 CREATE INDEX 需要排序临时存储与日志，journal 为 OFF 时 SQLite 直接报
+    // disk I/O error（实测 62 万行的库必现，下载到 97% 后整次失败）。
+    try {
+      await db.execAsync('PRAGMA journal_mode = DELETE');
+      await db.execAsync('PRAGMA synchronous = FULL');
+      await db.execAsync('PRAGMA temp_store = FILE');
+      await db.execAsync('PRAGMA cache_size = -8000');
+      await db.execAsync('CREATE INDEX idx_item ON item_panel(item_name, item_meta)');
+      await db.execAsync('CREATE INDEX idx_item_dname ON item_panel(item_name, item_meta, dname)');
+    } catch (e: any) {
+      console.error('[iconpack] 建索引失败', e?.message);
+      throw e;
+    }
     const check = await db.getFirstAsync<{ quick_check: string }>('pragma quick_check(1)');
     if (check && check.quick_check !== 'ok') {
       throw new Error('物品库完整性检查失败：' + check.quick_check);
     }
   } catch (e) {
     await db.closeAsync().catch(() => undefined);
-    await FileSystem.deleteAsync(tmpUri, { idempotent: true });
+    await FileSystem.deleteAsync(targetUri, { idempotent: true });
     await cleanupShardTemps();
     throw e;
   }
   await db.closeAsync();
-
-  await FileSystem.deleteAsync(targetUri, { idempotent: true });
-  await FileSystem.moveAsync({ from: tmpUri, to: targetUri });
 
   await writeShardIndex({ fingerprint: info.sha256, shards: nextIndex });
 
