@@ -7,12 +7,26 @@ import { openDatabaseAsync } from 'expo-sqlite';
 import { gunzipSync } from 'fflate';
 import { Buffer } from 'buffer';
 import { isValidHttpUrl, normalizeRepoUrl } from './urlutil';
+import { parseManifestUrls } from './builddefaults';
 
 /** 内置图标包（编译期嵌入，默认空）。见 src/bundled.ts 与 tools/embed_pack.py */
 import { BUNDLED_PACKS } from './bundled';
 
 /** 没有默认更新源：服主自己搭一个，玩家在设置里填，或从配置包导入 */
 export const DEFAULT_MANIFEST_URL = process.env.EXPO_PUBLIC_ICON_MANIFEST_URL || '';
+
+/**
+ * 默认源 + 备用源，去重保序（备用地址由构建期注入）。
+ *
+ * 定制包把图标库放在国内镜像上，镜像偶发不可达时不至于让「检查更新」直接失败；
+ * 主源取不到清单时按顺序试这些地址，第一个通的就成为本次实际使用的源。
+ */
+export function defaultManifestUrls(): string[] {
+  return parseManifestUrls(
+    DEFAULT_MANIFEST_URL,
+    process.env.EXPO_PUBLIC_ICON_MANIFEST_FALLBACKS || '',
+  );
+}
 
 const DB_DIR_URI = `${FileSystem.documentDirectory}SQLite/`;
 /** ATTACH 要真实路径，不能带 file://（FileSystem.documentDirectory 是 URI） */
@@ -329,7 +343,35 @@ export function auxDbPath(kind: PackKind): string | null {
 
 // ---- 远端清单 ----
 
-export async function fetchManifest(url = getManifestUrl()): Promise<RemoteManifest> {
+/** 实际取到清单的源。分片与整包都从它下载，避免清单可用而下载地址不可达 */
+let resolvedBase: string | null = null;
+
+/**
+ * 本次实际可用的下载基址：默认取生效地址，但用过备用源时以备用源为准。
+ *
+ * 备用源与主源的目录结构相同（都是 `.../ae/version.json`），
+ * 因此清单从哪来，文件就从哪下，不会出现「清单通了、文件 404」。
+ */
+export function downloadBaseUrl(): string {
+  return resolvedBase || getManifestUrl();
+}
+
+/** 逐个试默认源与备用源，返回第一个成功的结果；全失败时抛出最后一个错误 */
+async function fetchManifestMulti(urls: string[]): Promise<RemoteManifest> {
+  let lastErr: any = null;
+  for (const u of urls) {
+    try {
+      const data = await fetchManifestOnce(u);
+      resolvedBase = u;
+      return data;
+    } catch (e: any) {
+      lastErr = e;
+    }
+  }
+  throw lastErr ?? new Error('没有可用的更新源');
+}
+
+async function fetchManifestOnce(url: string): Promise<RemoteManifest> {
   // 清单地址填错或服务器不响应时不能让界面一直转圈
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15000);
@@ -347,6 +389,21 @@ export async function fetchManifest(url = getManifestUrl()): Promise<RemoteManif
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * 取远端清单。
+ *
+ * 不传参数时走「生效地址 + 备用源」的逐个回退；显式传地址（设置页试填）时只试那一个，
+ * 因为那时用户要验证的就是他填的地址通不通。
+ */
+export async function fetchManifest(url?: string): Promise<RemoteManifest> {
+  if (url) {
+    const data = await fetchManifestOnce(url);
+    resolvedBase = url;
+    return data;
+  }
+  return fetchManifestMulti([getManifestUrl(), ...defaultManifestUrls().filter((u) => u !== getManifestUrl())]);
 }
 
 /** 某个库本地生效的 sha256（没装过在线包就用内置包的 sha，两者都没有就是 null） */
@@ -465,7 +522,7 @@ async function installOne(
     await installSharded(info, onProgress);
     return;
   }
-  const url = fileUrlFor(getManifestUrl(), info.file!);
+  const url = fileUrlFor(downloadBaseUrl(), info.file!);
   const target = `${DB_DIR}${kind}-${info.sha256.slice(0, 12)}.db`;
 
   await FileSystem.makeDirectoryAsync(DB_DIR, { intermediates: true }).catch(() => undefined);
@@ -735,7 +792,8 @@ async function installSharded(
 ): Promise<void> {
   const shards = info.shards ?? [];
   if (!shards.length) throw new Error('清单里没有分片');
-  const base = getManifestUrl();
+  // 与清单同源：用过备用源时文件也从备用源取
+  const base = downloadBaseUrl();
   const totalBytes = shards.reduce((n, s) => n + s.size, 0) || 1;
   let doneBytes = 0;
   const report = (bytes: number) => {

@@ -3,6 +3,7 @@ import * as SecureStore from 'expo-secure-store';
 import { readCache, writeCache } from './cache';
 import { isValidHttpUrl, normalizeRepoUrl } from './urlutil';
 import { DEFAULT_PORT } from './api';
+import { parseDefaultLines, splitList } from './builddefaults';
 
 export interface ServerEntry {
   host: string;
@@ -27,20 +28,43 @@ export const DEFAULT_SERVER_LIST_URL = process.env.EXPO_PUBLIC_SERVER_LIST_URL |
 /**
  * 随 App 分发的默认线路：公开版为空，玩家自己加或从配置包导入。
  * 定制包（深空矩阵版）在构建时注入 EXPO_PUBLIC_DEFAULT_SERVER_*，
- * 新装用户的首个账号直接指向这条线路，不必手填地址。
+ * 新装用户的首个账号直接指向这些线路，不必手填地址。
+ *
+ * 两种注入方式，多条优先：
+ *   `EXPO_PUBLIC_DEFAULT_SERVER_HOSTS` 等逗号分隔的一组 → 四条线路都进选择器；
+ *   `EXPO_PUBLIC_DEFAULT_SERVER_HOST` 单条 → 兼容早期只注入一条的构建。
  */
 const DEFAULT_LINE_HOST = process.env.EXPO_PUBLIC_DEFAULT_SERVER_HOST || '';
-export const BUILTIN_SERVERS: ServerEntry[] = DEFAULT_LINE_HOST
-  ? [
-      {
-        host: DEFAULT_LINE_HOST,
-        port: process.env.EXPO_PUBLIC_DEFAULT_SERVER_PORT || DEFAULT_PORT,
-        name: process.env.EXPO_PUBLIC_DEFAULT_SERVER_NAME || DEFAULT_LINE_HOST,
-        tag: process.env.EXPO_PUBLIC_DEFAULT_SERVER_TAG || undefined,
-        source: 'builtin' as const,
-      },
-    ]
-  : [];
+
+/**
+ * 多条默认线路，逗号分隔，各数组与主机一一对应（缺项按位置回退）。
+ *
+ * 每台的说明文字（如「游戏端口 55555」）通过对应的 `*_TAGS` 下发，
+ * 缺失时按主机的 IP 形态给一句默认说明。解析逻辑见 builddefaults.ts。
+ */
+function defaultLines(): ServerEntry[] {
+  const multi = parseDefaultLines(
+    splitList(process.env.EXPO_PUBLIC_DEFAULT_SERVER_HOSTS),
+    splitList(process.env.EXPO_PUBLIC_DEFAULT_SERVER_NAMES),
+    splitList(process.env.EXPO_PUBLIC_DEFAULT_SERVER_PORTS),
+    splitList(process.env.EXPO_PUBLIC_DEFAULT_SERVER_TAGS),
+    DEFAULT_PORT,
+  ).map((l) => ({ ...l, source: 'builtin' as const }));
+
+  if (multi.length) return multi;
+  if (!DEFAULT_LINE_HOST) return [];
+  return [
+    {
+      host: DEFAULT_LINE_HOST,
+      port: process.env.EXPO_PUBLIC_DEFAULT_SERVER_PORT || DEFAULT_PORT,
+      name: process.env.EXPO_PUBLIC_DEFAULT_SERVER_NAME || DEFAULT_LINE_HOST,
+      tag: process.env.EXPO_PUBLIC_DEFAULT_SERVER_TAG || undefined,
+      source: 'builtin' as const,
+    },
+  ];
+}
+
+export const BUILTIN_SERVERS: ServerEntry[] = defaultLines();
 
 const KEY_URL = 'servers.list_url';
 const CACHE_KEY = 'servers:global';
