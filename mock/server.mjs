@@ -105,7 +105,8 @@ const cpus = [
   { idx: 0, cpuName: "装配主环", storage: 16 * 1024 * 1024, parallelism: 1024, item: null, remainingCount: 0, meta: 0, nbt: null },
   { idx: 1, cpuName: "并行阵线A", storage: 4 * 1024 * 1024, parallelism: 256, item: null, remainingCount: 0, meta: 0, nbt: null },
   { idx: 2, cpuName: "并行阵线B", storage: 4 * 1024 * 1024, parallelism: 256, item: null, remainingCount: 0, meta: 0, nbt: null },
-  { idx: 3, cpuName: "大工程专用", storage: 64 * 1024 * 1024, parallelism: 4096, item: null, remainingCount: 0, meta: 0, nbt: null },
+  // 3 号默认在跑同一件东西，用来联调「合并进忙碌 CPU」（AE2 mergeJob）这条路径
+  { idx: 3, cpuName: "大工程专用", storage: 64 * 1024 * 1024, parallelism: 4096, item: "harvestcraft:timtamItem", remainingCount: 500000, meta: 0, nbt: null },
   { idx: 4, cpuName: "小型合成", storage: 1 * 1024 * 1024, parallelism: 64, item: null, remainingCount: 0, meta: 0, nbt: null },
   { idx: 5, cpuName: "备用", storage: 2 * 1024 * 1024, parallelism: 128, item: null, remainingCount: 0, meta: 0, nbt: null },
 ];
@@ -139,9 +140,19 @@ const runningJobs = new Map();
   }));
   runningJobs.set(idx, job);
   const cpu = cpus.find((c) => c.idx === idx);
-  cpu.item = job[0].name;
-  cpu.meta = job[0].meta;
-  cpu.remainingCount = job.reduce((s, t) => s + t.numberRemainingToCraft, 0);
+  if (idx === 3) {
+    // 3 号固定跑「巧克力威化」，用来联调「合并进忙碌的同类 CPU」（AE2 的 mergeJob 路径）；
+    // 15 秒后把计数清零、20 秒后转空闲，用来联调追踪与「合成完成」提醒
+    cpu.item = "harvestcraft:timtamItem";
+    cpu.meta = 0;
+    cpu.remainingCount = 500000;
+    setTimeout(() => { cpu.remainingCount = 0; }, 15000);
+    setTimeout(() => { cpu.item = null; cpu.meta = 0; }, 20000);
+  } else {
+    cpu.item = job[0].name;
+    cpu.meta = job[0].meta;
+    cpu.remainingCount = job.reduce((s, t) => s + t.numberRemainingToCraft, 0);
+  }
 });
 
 // ---------------------------------------------------------------- 增量帧
@@ -383,6 +394,8 @@ function createConn(socket) {
     const op = String(root?.op ?? "");
     const p = root?.p ?? {};
     if (!conn.authed) return res(id, false, null, "AUTH_REQUIRED", false);
+    // 联调时把每个请求的字段原样打出来，方便核对 App 到底发了什么
+    if (DEBUG) console.log("[req]", op, JSON.stringify(p));
 
     switch (op) {
       case "networks":
@@ -412,7 +425,15 @@ function createConn(socket) {
       case "start": {
         const cpuId = Number(p.cpuId);
         const cpu = cpus.find((c) => c.idx === cpuId);
-        if (!cpu || cpu.item != null) return res(id, false, null, "所选 CPU 不可用或正忙", false);
+        if (!cpu) return res(id, false, null, "所选 CPU 不可用或正忙", false);
+        // 忙碌但产物同类型：模拟 AE2 的 mergeJob，把这次下单并进现有任务
+        if (cpu.item != null) {
+          const sameType = cpu.item === p.item && Number(cpu.meta || 0) === Number(p.meta || 0);
+          if (!sameType) return res(id, false, null, "所选 CPU 不可用或正忙", false);
+          cpu.remainingCount += Number(p.count || 0);
+          if (DEBUG) console.log("[mock] 合并进 CPU", cpuId, "剩余", cpu.remainingCount);
+          return res(id, true, "Success", null, false);
+        }
         cpu.item = p.item;
         cpu.meta = Number(p.meta || 0);
         cpu.remainingCount = Number(p.count || 100);
