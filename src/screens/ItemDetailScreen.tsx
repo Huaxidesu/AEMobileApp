@@ -1,6 +1,7 @@
 // 物品详情 + 发起合成计划（服务端分片模拟，边算边回进度）
 import React, { useMemo, useRef, useState } from 'react';
 import { Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useConfig } from '../config';
 import { CraftPlan, formatItemCount, request } from '../api';
@@ -8,39 +9,57 @@ import { resolveItem } from '../db';
 import { themedStyles, useTheme, radius, spacing, card } from '../theme';
 import { Chip, FieldLabel, ItemIcon, PrimaryButton, GhostButton, StyledInput } from '../components';
 import { showToast } from '../toast';
-
-const QUICK_COUNTS = [1, 64, 512, 4096];
-/** 流体按 mB 下单，1 B = 1000 mB（游戏里 AE 流体终端也是这么显示的） */
-const FLUID_COUNTS = [1000, 16000, 72000, 144000];
-/** 源质（神秘时代要素）按「个」下单，一个样板通常产出个位数 */
-const ESSENTIA_COUNTS = [1, 8, 64, 256];
+import { applyOp, formatShort, isValidQuantity, parseQuantity } from '../quantity';
+import { useQuantityPrefs } from '../quantityprefs';
 
 export default function ItemDetailScreen({ route, navigation }: any) {
   const { colors } = useTheme();
   const db = useSQLiteContext();
   const { config } = useConfig();
+  const { prefs: qtyPrefs } = useQuantityPrefs();
   const raw = route.params.item as { item_name?: string; name?: string; meta: number; nbt?: string; count: number; craftable: boolean };
   const itemName = raw.name ?? raw.item_name ?? '';
   const resolved = useMemo(() => resolveItem(db, { name: itemName, meta: raw.meta, nbt: raw.nbt }), [raw]);
   const isFluid = resolved.isFluid === true;
   const isEssentia = resolved.isEssentia === true;
-  const quickCounts = isFluid ? FLUID_COUNTS : isEssentia ? ESSENTIA_COUNTS : QUICK_COUNTS;
-  const [countText, setCountText] = useState(isFluid ? '1000' : isEssentia ? '16' : '64');
+  /** 输入框留空即按 1 计；三种类型共用同一套按钮与同一套解析规则 */
+  const [countText, setCountText] = useState('');
   const [calculating, setCalculating] = useState(false);
   const [resolvedCount, setResolvedCount] = useState(0);
   /** 用户中途返回：结果回来时直接丢弃，不要再跳页 */
   const abandonedRef = useRef(false);
 
-  const count = parseInt(countText, 10);
+  const count = parseQuantity(countText);
+  const countValid = isValidQuantity(countText);
+
+  /** 点一下按钮就按当前值运算并写回，空串按 1 参与运算 */
+  function pressOp(kind: 'mul' | 'add', value: number) {
+    setCountText((current) => applyOp(current, { kind, value }));
+  }
+
+  function opRow(values: number[], kind: 'mul' | 'add', prefix: string) {
+    return (
+      <View style={styles.opRow}>
+        {values.map((value, index) => (
+          <TouchableOpacity
+            key={prefix + String(index)}
+            style={styles.quick}
+            onPress={() => pressOp(kind, value)}
+            activeOpacity={0.7}
+          >
+            <Text style={styles.quickText}>
+              {kind === 'mul' ? '×' : '+'}
+              {formatShort(value)}
+            </Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+    );
+  }
 
   async function generate() {
-    if (Number.isNaN(count) || count <= 0) {
-      showToast('请输入正确的合成数量', 'bad');
-      return;
-    }
-    // 流体按 mB、源质按个，数量本来就大，不该套物品的上限
-    if (!isFluid && !isEssentia && count > 50000) {
-      showToast('数量太大了，为了防止打崩服务器，除流体/要素外不能下这么大的单子', 'bad');
+    if (!countValid) {
+      showToast('数量写法看不懂，请重新输入（可用的后缀是 k / m / g / t）', 'bad');
       return;
     }
     setCalculating(true);
@@ -59,7 +78,7 @@ export default function ItemDetailScreen({ route, navigation }: any) {
           count,
         },
         (body) => {
-          const m = /resolved:\s*(\d+)/.exec(String(body));
+          const m = /resolved:s*(d+)/.exec(String(body));
           if (m) setResolvedCount(parseInt(m[1], 10));
         },
       );
@@ -123,23 +142,42 @@ export default function ItemDetailScreen({ route, navigation }: any) {
           </Text>
         </View>
 
-        <View>
+        <View style={{ gap: spacing.s }}>
           <FieldLabel text={isFluid ? '合成数量（mB）' : isEssentia ? '合成数量（个）' : '合成数量'} />
-          <StyledInput value={countText} onChangeText={setCountText} keyboardType="number-pad" placeholder="输入数量" />
-          <View style={{ flexDirection: 'row', gap: spacing.s, marginTop: spacing.s }}>
-            {quickCounts.map((c) => (
-              <TouchableOpacity key={c} style={styles.quick} onPress={() => setCountText(String(c))}>
-                <Text style={styles.quickText}>{isFluid ? `${formatItemCount(c / 1000)}B` : `×${c}`}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
+          <StyledInput
+            value={countText}
+            onChangeText={setCountText}
+            keyboardType="default"
+            placeholder="留空按 1 计，可输入 1k / 1m 这类写法"
+            right={
+              countText ? (
+                <TouchableOpacity onPress={() => setCountText('')} style={styles.clear} activeOpacity={0.7}>
+                  <Ionicons name="close-circle" size={18} color={colors.textFaint} />
+                </TouchableOpacity>
+              ) : null
+            }
+          />
+          <Text style={{ color: countValid ? colors.textDim : colors.bad, fontSize: 12 }}>
+            {countValid
+              ? `实际下单 ${formatItemCount(count)}${isFluid ? ' mB' : isEssentia ? ' 个' : ' 件'}`
+              : '看不懂这个写法，会按 1 计。可用后缀：k / m / g / t'}
+          </Text>
+
+          {opRow(qtyPrefs.mul, 'mul', 'mul')}
+          {opRow(qtyPrefs.addSmall, 'add', 'add')}
+          {opRow(qtyPrefs.addLarge, 'add', 'big')}
+
+          <Text style={{ color: colors.textFaint, fontSize: 11 }}>
+            按钮都是对当前数值做运算，连点会叠加。后缀不区分大小写：k = 千，m = 百万，g = 十亿，t = 万亿。
+            按钮数值可在 设置 → 下单快捷键 里改。
+          </Text>
           {isFluid ? (
-            <Text style={{ color: colors.textFaint, fontSize: 11, marginTop: spacing.s }}>
+            <Text style={{ color: colors.textFaint, fontSize: 11 }}>
               流体按 mB 下单，1 B = 1000 mB（游戏里 AE 流体终端也是这个单位）。
             </Text>
           ) : null}
           {isEssentia ? (
-            <Text style={{ color: colors.textFaint, fontSize: 11, marginTop: spacing.s }}>
+            <Text style={{ color: colors.textFaint, fontSize: 11 }}>
               源质要素走神秘时代的要素样板（比如 Aer = 2 个风之碎片），能不能下单看服务器里有没有对应样板。
             </Text>
           ) : null}
@@ -167,14 +205,16 @@ export default function ItemDetailScreen({ route, navigation }: any) {
 
 const styles = themedStyles((colors) => ({
   screen: { flex: 1, backgroundColor: colors.bg },
+  opRow: { flexDirection: 'row', gap: spacing.s },
   quick: {
     flex: 1,
     alignItems: 'center',
-    paddingVertical: 8,
+    paddingVertical: 9,
     borderRadius: radius.s,
     backgroundColor: colors.surfaceAlt,
     borderWidth: 1,
     borderColor: colors.border,
   },
   quickText: { color: colors.textDim, fontSize: 12, fontWeight: '600' },
+  clear: { paddingHorizontal: 4 },
 }));
