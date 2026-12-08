@@ -25,6 +25,8 @@ export interface CraftTrack {
   state: TrackState;
   seenBusy: boolean;
   misses: number;
+  /** 连续看到目标 CPU 空闲的帧数：极快的订单可能一帧都抓不到运行状态 */
+  idleFrames?: number;
   finishedAt?: number;
 }
 
@@ -120,6 +122,7 @@ export function CraftTrackProvider({ children }: { children: React.ReactNode }) 
       state: 'running',
       seenBusy: false,
       misses: 0,
+      idleFrames: 0,
     };
     setTracks((prev) => trim([track, ...prev]));
   }, []);
@@ -170,7 +173,13 @@ export function CraftTrackProvider({ children }: { children: React.ReactNode }) 
         const probe = cpu ? { item: cpu.item, meta: cpu.meta, remainingCount: cpu.remainingCount } : null;
         const advanced = advanceTrack(track, probe);
         if (advanced.state === 'running') {
-          if (advanced.seenBusy === track.seenBusy && advanced.misses === track.misses) return track;
+          if (
+        advanced.seenBusy === track.seenBusy &&
+        advanced.misses === track.misses &&
+        (advanced.idleFrames ?? 0) === (track.idleFrames ?? 0)
+      ) {
+        return track;
+      }
           return { ...track, ...advanced };
         }
         const updated: CraftTrack = { ...track, ...advanced, finishedAt: Date.now() };
