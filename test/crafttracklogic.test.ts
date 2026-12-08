@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { advanceTrack, TRACK_MISS_LIMIT } from '../src/crafttracklogic.ts';
+import { advanceTrack, TRACK_IDLE_LIMIT, TRACK_MISS_LIMIT } from '../src/crafttracklogic.ts';
 
 const base = { state: 'running' as const, seenBusy: false, misses: 0, item: 'minecraft:stick', meta: 0 };
 const cpuOf = (item: string | null, meta = 0, remainingCount = 100) => ({ item, meta, remainingCount });
@@ -9,6 +9,23 @@ test('提交后 CPU 还没接过任务时继续等', () => {
   const r = advanceTrack(base, cpuOf(null));
   assert.equal(r.state, 'running');
   assert.equal(r.seenBusy, false);
+});
+
+test('极快订单在第一帧之前就做完：连续两帧空闲判完成', () => {
+  let r = advanceTrack(base, cpuOf(null));
+  for (let i = 1; i < TRACK_IDLE_LIMIT; i++) r = advanceTrack(r, cpuOf(null));
+  assert.equal(r.state, 'done');
+  assert.equal(r.idleFrames, TRACK_IDLE_LIMIT);
+});
+
+test('空闲一帧后又看到任务在跑：不误判完成', () => {
+  const idle = advanceTrack(base, cpuOf(null));
+  assert.equal(idle.state, 'running');
+  // 返回值只带判定状态，调用方（crafttrack.tsx）用展开合并；这里同样补回订单目标
+  const busy = advanceTrack({ ...base, ...idle }, cpuOf('minecraft:stick'));
+  assert.equal(busy.state, 'running');
+  assert.equal(busy.seenBusy, true);
+  assert.equal(busy.idleFrames, 0);
 });
 
 test('看到任务在跑之后记录 seenBusy', () => {
