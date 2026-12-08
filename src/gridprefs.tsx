@@ -13,6 +13,10 @@ export interface GridPrefs {
   rows: number;
   /** 浏览方式 */
   mode: GridMode;
+  /** 分组视图：按 正在合成 / 计划合成 / 已存储 分段排列 */
+  grouped: boolean;
+  /** 分组视图下隐藏「已存储」段 */
+  hideStored: boolean;
 }
 
 export const GRID_LIMITS = {
@@ -20,7 +24,7 @@ export const GRID_LIMITS = {
   rows: { min: 2, max: 12 },
 };
 
-export const DEFAULT_GRID: GridPrefs = { columns: 4, rows: 6, mode: 'scroll' };
+export const DEFAULT_GRID: GridPrefs = { columns: 4, rows: 6, mode: 'scroll', grouped: false, hideStored: false };
 
 const KEY = 'ui.grid';
 
@@ -39,6 +43,9 @@ function loadPrefs(): GridPrefs {
       rows: Number.isFinite(rows) ? clamp(rows, GRID_LIMITS.rows.min, GRID_LIMITS.rows.max) : DEFAULT_GRID.rows,
       // 旧版本的记录没有 mode，按新的默认值（无限下滑）处理
       mode: p?.mode === 'page' ? 'page' : 'scroll',
+      // 分组视图是新增项，旧记录按关闭处理（保持原来的平铺观感）
+      grouped: p?.grouped === true,
+      hideStored: p?.hideStored === true,
     };
   } catch {
     return DEFAULT_GRID;
@@ -52,6 +59,10 @@ interface GridCtx {
   setColumns: (n: number) => void;
   setRows: (n: number) => void;
   setMode: (m: GridMode) => void;
+  /** 切换分组视图 */
+  setGrouped: (on: boolean) => void;
+  /** 分组视图下是否隐藏已存储段 */
+  setHideStored: (on: boolean) => void;
   reset: () => void;
 }
 
@@ -65,6 +76,8 @@ export function GridProvider({ children }: { children: React.ReactNode }) {
       columns: clamp(next.columns, GRID_LIMITS.columns.min, GRID_LIMITS.columns.max),
       rows: clamp(next.rows, GRID_LIMITS.rows.min, GRID_LIMITS.rows.max),
       mode: next.mode === 'page' ? 'page' : 'scroll',
+      grouped: next.grouped === true,
+      hideStored: next.hideStored === true,
     };
     setPrefs(clean);
     try {
@@ -81,6 +94,8 @@ export function GridProvider({ children }: { children: React.ReactNode }) {
       setColumns: (n) => update({ ...prefs, columns: n }),
       setRows: (n) => update({ ...prefs, rows: n }),
       setMode: (m) => update({ ...prefs, mode: m }),
+      setGrouped: (on) => update({ ...prefs, grouped: on }),
+      setHideStored: (on) => update({ ...prefs, hideStored: on }),
       reset: () => update(DEFAULT_GRID),
     }),
     [prefs, update],
@@ -98,6 +113,8 @@ export function useGrid(): GridCtx {
       setColumns: () => {},
       setRows: () => {},
       setMode: () => {},
+      setGrouped: () => {},
+      setHideStored: () => {},
       reset: () => {},
     }
   );
