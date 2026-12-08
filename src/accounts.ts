@@ -3,8 +3,11 @@
 import * as SecureStore from 'expo-secure-store';
 import { AENetwork, DEFAULT_PORT, ServerConfig } from './api';
 import { BUILTIN_SERVERS, entryForHost } from './serverlist';
+import { cleanChatName, pickChatName } from './chatname';
 
 const KEY_INDEX = 'accounts.index';
+/** 最近一次用过的聊天昵称：账号记录被覆盖或新建账号时兜底 */
+const KEY_CHATNAME = 'chat.last';
 const KEY_ACTIVE = 'accounts.active';
 const KEY_PREFIX = 'account.';
 
@@ -182,10 +185,47 @@ export function deleteAccount(id: string): void {
 
 /** 写入聊天昵称（跟账号走）。返回是否写入成功。 */
 export function setChatName(id: string, chatName: string): boolean {
-  const acc = loadAccounts().find((a) => a.id === id);
-  if (!acc) return false;
-  upsertAccount({ ...acc, chatName });
-  return true;
+  const v = cleanChatName(chatName);
+  // 兜底那份先写：账号记录可能被别的路径整份覆盖、也可能找不到（索引与记录不一致），
+  // 只写账号里那份的话，玩家看到的就是「设了名字，重进又让我起名」。
+  let saved = false;
+  try {
+    SecureStore.setItem(KEY_CHATNAME, v);
+    saved = true;
+  } catch (e) {
+    console.warn('[accounts] 保存昵称兜底失败', e);
+  }
+  try {
+    const acc = loadAccounts().find((a) => a.id === id);
+    if (acc) {
+      upsertAccount({ ...acc, chatName: v });
+      saved = true;
+    }
+  } catch (e) {
+    console.warn('[accounts] 保存账号昵称失败', e);
+  }
+  return saved;
+}
+
+/**
+ * 当前该用的聊天昵称：优先当前账号里那份，没有就沿用上次用过的。
+ * 账号记录会被「改服务器设置」「导入配置包」「新建账号」整份覆盖，
+ * 因此不能只读账号里的字段。
+ */
+export function getChatName(): string {
+  let own: string | undefined;
+  try {
+    own = getActiveAccount().chatName;
+  } catch {
+    own = undefined;
+  }
+  let last: string | null = null;
+  try {
+    last = SecureStore.getItem(KEY_CHATNAME);
+  } catch {
+    last = null;
+  }
+  return pickChatName(own, last);
 }
 
 /** 列表里显示的名字：备注名 → 线路名 → 地址 */
