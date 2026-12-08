@@ -5,9 +5,27 @@ import {
   isValidQuantity,
   applyOp,
   formatShort,
+  formatItemCount,
   QUANTITY_MAX,
   sanitizeOps,
 } from '../src/quantity.ts';
+
+test('回显与输入用同一套倍率：写 20k 就显示 20K', () => {
+  assert.equal(formatItemCount(parseQuantity('20k')), '20K');
+  assert.equal(formatItemCount(parseQuantity('1.5m')), '1.5M');
+  assert.equal(formatItemCount(parseQuantity('2g')), '2G');
+});
+
+test('一万以下照原数显示', () => {
+  assert.equal(formatItemCount(961), '961');
+  assert.equal(formatItemCount(9999), '9999');
+});
+
+test('大容量按十进制缩到三位有效数字', () => {
+  assert.equal(formatItemCount(262144), '262K');
+  assert.equal(formatItemCount(8580000000), '8.58G');
+  assert.equal(formatItemCount(1500000), '1.5M');
+});
 
 test('空输入按 1 计', () => {
   assert.equal(parseQuantity(''), 1);

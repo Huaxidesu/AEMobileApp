@@ -130,19 +130,8 @@ export async function testConnection(
   }
 }
 
-// 服务端数字格式化（1024 进制 K/M/G/T/P/E）
-// 补 P/E 的原因：AE2 的 CPU 容量上限接近 Long.MAX（9.2e18），
-// 只到 T 的话会输出 "8.39e+6T" 这种科学计数法，很难读。
-export function formatItemCount(itemCount: number): string {
-  if (!Number.isFinite(itemCount)) return '0';
-  if (itemCount < 10000) return Math.round(itemCount).toString();
-  if (itemCount < 1000000) return (itemCount / 1024).toPrecision(3) + 'K';
-  if (itemCount < 1000000000) return (itemCount / 1048576).toPrecision(3) + 'M';
-  if (itemCount < 1000000000000) return (itemCount / 1073741824).toPrecision(3) + 'G';
-  if (itemCount < 1125899906842624) return (itemCount / 1099511627776).toPrecision(3) + 'T';
-  if (itemCount < 1152921504606847000) return (itemCount / 1125899906842624).toPrecision(3) + 'P';
-  return (itemCount / 1152921504606847000).toPrecision(3) + 'E';
-}
+// 数量格式化实现在 quantity.ts（与输入后缀同一套十进制倍率），这里转出供各屏使用。
+export { formatItemCount } from './quantity';
 
 // ---- 协议类型 ----
 
