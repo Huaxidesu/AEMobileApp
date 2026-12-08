@@ -62,6 +62,37 @@ export function applyOp(text: string, op: QuantityOp): string {
   return String(Math.min(Math.max(value, 1), QUANTITY_MAX));
 }
 
+/**
+ * 数量展示用的单位，从大到小排列。
+ *
+ * 必须与 {@link SUFFIX} 同一套十进制倍率：输入框里写 20k，回显就得是 20K，
+ * 否则「输入 20k 显示 19.5K」这种不一致会让人以为下单数量被改了
+ * （2026-12-08 真服实测发现，旧实现按 1024 进制展示）。
+ */
+const COUNT_UNITS: [number, string][] = [
+  [1e18, 'E'],
+  [1e15, 'P'],
+  [1e12, 'T'],
+  [1e9, 'G'],
+  [1e6, 'M'],
+  [1e3, 'K'],
+];
+
+/**
+ * 把数量缩成「20K / 1.5M / 8.58G」这种短写法，保留三位有效数字并去掉多余的 0。
+ *
+ * 一万以下直接显示原数（961 就是 961，不写成 9.61K）。
+ */
+export function formatItemCount(itemCount: number): string {
+  if (!Number.isFinite(itemCount)) return '0';
+  const n = Math.round(itemCount);
+  if (n < 10000) return String(n);
+  for (const [size, suffix] of COUNT_UNITS) {
+    if (n >= size) return Number((n / size).toPrecision(3)).toString() + suffix;
+  }
+  return String(n);
+}
+
 /** 短标签用的单位，从大到小排列 */
 const UNITS: [number, string][] = [
   [1e12, 'T'],
