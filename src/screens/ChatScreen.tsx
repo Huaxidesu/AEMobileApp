@@ -29,7 +29,8 @@ import { buildRows } from '../chatgroup';
 import type { ChatRow } from '../chatgroup';
 import { DayDivider, MessageGroup, SystemLine } from '../chatview';
 import { SkinHead } from '../components/SkinHead';
-import { CommandSheet, MentionSheet, ModuleSheet } from '../components/ChatSheets';
+import { CommandSheet, MentionSheet, ModuleSheet, PlayersSheet } from '../components/ChatSheets';
+import { normalizeOnline, type OnlineLists } from '../online';
 import { fetchPlayers, sendMusic } from '../api';
 import { canGuestSay } from '../serverinfo';
 import type { ServerConfig } from '../api';
@@ -54,7 +55,7 @@ const MAX_TEXT = 200;
 /** 同一个 @ 候选列表 15 秒内不重复拉 */
 const PLAYERS_TTL = 15000;
 
-type SheetKind = 'module' | 'mention' | 'command' | null;
+type SheetKind = 'module' | 'mention' | 'command' | 'players' | null;
 
 /** 这些命令要「看结果再选」，执行完切到结果子视图；其余一次性动作直接把结果写进聊天页 */
 const MULTI_STEP = new Set(['search', 'list', 'help']);
@@ -72,6 +73,8 @@ export default function ChatScreen({ navigation }: any) {
   const [sheet, setSheet] = useState<SheetKind>(null);
   const [candidates, setCandidates] = useState<string[]>([]);
   const [loadingPlayers, setLoadingPlayers] = useState(false);
+  /** 在线玩家面板的两组名单（游戏内 / App）。注意别叫 online：下面状态区已有同名布尔 */
+  const [onlineLists, setOnlineLists] = useState<OnlineLists>({ mc: [], app: [] });
   const [cmdResult, setCmdResult] = useState<string[]>([]);
   const [cmdError, setCmdError] = useState('');
   const [cmdBusy, setCmdBusy] = useState(false);
@@ -155,15 +158,37 @@ export default function ChatScreen({ navigation }: any) {
 
   // ---------------------------------------------------------------- 面板
 
-  const loadPlayers = useCallback(async () => {
-    if (!canAskPlayers(config as ServerConfig)) return;
-    if (Date.now() - playersAt.current < PLAYERS_TTL) return;
-    playersAt.current = Date.now();
-    setLoadingPlayers(true);
-    const r = await fetchPlayers(config as ServerConfig);
-    setCandidates(mergeCandidates(r.mc, r.app));
-    setLoadingPlayers(false);
-  }, [config]);
+  const loadPlayers = useCallback(
+    async (force = false) => {
+      if (!canAskPlayers(config as ServerConfig)) return;
+      if (!force && Date.now() - playersAt.current < PLAYERS_TTL) return;
+      playersAt.current = Date.now();
+      setLoadingPlayers(true);
+      const r = await fetchPlayers(config as ServerConfig);
+      setCandidates(mergeCandidates(r.mc, r.app));
+      setOnlineLists(normalizeOnline(r.mc, r.app));
+      setLoadingPlayers(false);
+    },
+    [config],
+  );
+
+  /** 在线面板里点某个名字：插入 @提及 */
+  const pickOnline = useCallback(
+    (who: string) => {
+      const at = mentionAt.current >= 0 ? mentionAt.current : draft.lastIndexOf('@');
+      const next = (at >= 0 ? draft.slice(0, at) : draft) + `@${who} `;
+      setDraft(next);
+      setSheet(null);
+      inputRef.current?.focus();
+    },
+    [draft],
+  );
+
+  /** 打开在线列表：面板里的「刷新」也走这里 */
+  const openPlayers = useCallback(() => {
+    setSheet('players');
+    void loadPlayers(true);
+  }, [loadPlayers]);
 
   /** 输入框内容变了就判断该弹哪个面板 */
   const onChangeText = useCallback(
@@ -356,6 +381,12 @@ export default function ChatScreen({ navigation }: any) {
             {name || (guest ? '游客' : '')}
           </Text>
         </Pressable>
+        {/* 在线玩家：游客拿不到 players（GUEST_READONLY），入口直接不显示 */}
+        {!guest ? (
+          <Pressable style={styles.iconBtn} onPress={openPlayers} hitSlop={8}>
+            <Ionicons name="people-outline" size={18} color={colors.textDim} />
+          </Pressable>
+        ) : null}
         {/* 游客也能点歌：以服务器身份执行，不需要绑定码 */}
         <Pressable style={styles.iconBtn} onPress={() => navigation.navigate('Music')} hitSlop={8}>
           <Ionicons name="musical-notes-outline" size={18} color={colors.accent} />
@@ -412,6 +443,15 @@ export default function ChatScreen({ navigation }: any) {
           allmusicLabel={ALLMUSIC_NAME}
           loading={loadingPlayers}
           onPick={pickMention}
+          onClose={() => setSheet(null)}
+        />
+      ) : null}
+      {sheet === 'players' ? (
+        <PlayersSheet
+          lists={onlineLists}
+          loading={loadingPlayers}
+          onPick={pickOnline}
+          onRefresh={() => void loadPlayers(true)}
           onClose={() => setSheet(null)}
         />
       ) : null}

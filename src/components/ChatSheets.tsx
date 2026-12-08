@@ -3,14 +3,24 @@
 // 刻意**不用 Modal**：Modal 会抢焦点，输入框一失焦键盘就收起，
 // 打完 `/` 面板弹出的同时键盘消失，很难用。这里直接插在消息列表和输入栏之间，
 // 键盘保持打开、面板高度受限（约 0.42 屏高，可滚动），不会把聊天页整个盖住。
-import React, { useEffect, useMemo, useRef } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { MUSIC_COMMANDS } from '../commands';
 import { parseOutput } from '../musicout';
 import type { MusicAction } from '../musicout';
 import type { ChatModule, MusicCmd } from '../commands';
 import { themedStyles, useTheme, spacing, radius, alpha } from '../theme';
+import { filterOnline, onlineTotal, type OnlineLists } from '../online';
 
 /** 面板最高占屏幕的比例（键盘弹起时还会被 flexShrink 继续压） */
 const MAX_RATIO = 0.42;
@@ -166,6 +176,82 @@ export function MentionSheet({
             </Text>
           </Pressable>
         ))}
+      </>
+    </Panel>
+  );
+}
+
+/** 在线玩家面板：游戏内与 App 两组，点名字插入 @ 提及；带本地搜索 */
+export function PlayersSheet({
+  lists,
+  loading,
+  onPick,
+  onRefresh,
+  onClose,
+}: {
+  lists: OnlineLists;
+  loading: boolean;
+  onPick: (name: string) => void;
+  onRefresh: () => void;
+  onClose: () => void;
+}) {
+  const { colors } = useTheme();
+  const [keyword, setKeyword] = useState('');
+  const shown = useMemo(() => filterOnline(lists, keyword), [lists, keyword]);
+  const total = onlineTotal(lists);
+  const section = (label: string, names: string[], icon: 'person' | 'phone-portrait-outline') => (
+    <>
+      <Text style={styles.groupLabel}>{label}</Text>
+      {names.length === 0 ? (
+        <Text style={styles.empty}>没有</Text>
+      ) : (
+        names.map((n) => (
+          <Pressable
+            key={n}
+            style={({ pressed }) => [styles.row, pressed && { backgroundColor: colors.surfaceAlt }]}
+            onPress={() => onPick(n)}
+          >
+            <View style={[styles.rowIcon, { backgroundColor: colors.surfaceAlt }]}>
+              <Ionicons name={icon} size={15} color={colors.textDim} />
+            </View>
+            <Text style={[styles.rowTitle, { flex: 1 }]} numberOfLines={1}>
+              {n}
+            </Text>
+            <Ionicons name="at" size={13} color={colors.textFaint} />
+          </Pressable>
+        ))
+      )}
+    </>
+  );
+
+  return (
+    <Panel
+      title="在线玩家"
+      hint={loading ? '正在读取…' : `共 ${total} 人 · 点名字插入 @提及`}
+      onClose={onClose}
+    >
+      <>
+        <View style={styles.searchRow}>
+          <Ionicons name="search" size={14} color={colors.textFaint} />
+          <TextInput
+            style={styles.searchInput}
+            value={keyword}
+            onChangeText={setKeyword}
+            placeholder="搜索名字…"
+            placeholderTextColor={colors.textFaint}
+            autoCorrect={false}
+          />
+          <Pressable onPress={onRefresh} hitSlop={8} style={styles.closeBtn}>
+            <Ionicons name={loading ? 'hourglass-outline' : 'refresh'} size={15} color={colors.accent} />
+          </Pressable>
+        </View>
+        {loading && total === 0 ? <ActivityIndicator style={{ marginVertical: spacing.l }} color={colors.accent} /> : null}
+        {!loading && total === 0 ? (
+          <Text style={styles.empty}>服务器没人在线，或还没人用 App 连过（游客看不到在线列表）</Text>
+        ) : null}
+        {shown.mc.length > 0 || (total > 0 && !keyword.trim()) ? section('游戏内', shown.mc, 'person') : null}
+        {shown.app.length > 0 || (total > 0 && !keyword.trim()) ? section('App 在线', shown.app, 'phone-portrait-outline') : null}
+        {keyword.trim() && onlineTotal(shown) === 0 ? <Text style={styles.empty}>没有匹配的名字</Text> : null}
       </>
     </Panel>
   );
@@ -363,6 +449,18 @@ const styles = themedStyles((colors) => ({
   rowTitle: { color: colors.text, fontSize: 13, fontWeight: '600' },
   rowDesc: { color: colors.textFaint, fontSize: 10, marginTop: 1 },
   empty: { color: colors.textFaint, fontSize: 11, paddingVertical: spacing.m, paddingHorizontal: 6 },
+  /** 在线玩家面板的搜索行 */
+  searchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.s,
+    marginTop: spacing.s,
+    marginBottom: 2,
+    paddingHorizontal: 8,
+    borderRadius: radius.s,
+    backgroundColor: colors.surfaceAlt,
+  },
+  searchInput: { flex: 1, color: colors.text, fontSize: 12, paddingVertical: 6 },
   groupLabel: {
     color: colors.textFaint,
     fontSize: 10,
