@@ -15,6 +15,15 @@ import { useCraftPrefs } from '../craftprefs';
 import { liteToWire } from '../craftopts';
 import { buildPlanParams } from '../craftrequest';
 
+/** 轻量合成的说明：正文里太长，改成点标题弹窗查看 */
+const LITE_HELP = [
+  '「跟随网络」与游戏内合成面板的开关是同一个，读 AE2 维护的网络默认值。',
+  '',
+  '开启后由 AE2 的快速计划计算，大订单可以秒级出结果。',
+  '',
+  '代价是它是近似算法：不支持替换、不支持通道样板、同一产物有多个样板时只取一份，结果可能与完整计划不同。',
+].join('\n');
+
 export default function ItemDetailScreen({ route, navigation }: any) {
   const { colors } = useTheme();
   const db = useSQLiteContext();
@@ -174,7 +183,15 @@ export default function ItemDetailScreen({ route, navigation }: any) {
           {opRow(qtyPrefs.addLarge, 'add', 'big')}
 
           <View style={{ gap: 4, marginTop: spacing.s }}>
-            <FieldLabel text="轻量合成" />
+            {/* 说明太长，正文里不显示，点标题看解释 */}
+            <TouchableOpacity
+              activeOpacity={0.7}
+              onPress={() => Alert.alert('轻量合成', LITE_HELP, [{ text: '知道了' }])}
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-start', marginTop: spacing.m, marginBottom: spacing.s }}
+            >
+              <Text style={{ color: colors.textDim, fontSize: 12 }}>轻量合成</Text>
+              <Ionicons name="help-circle-outline" size={14} color={colors.textFaint} />
+            </TouchableOpacity>
             <Segmented
               options={[
                 { key: 'auto', label: '跟随网络' },
@@ -184,12 +201,6 @@ export default function ItemDetailScreen({ route, navigation }: any) {
               value={craftPrefs.lite}
               onChange={setLite}
             />
-            <Text style={{ color: colors.textFaint, fontSize: 11 }}>
-              「跟随网络」与游戏内合成面板的开关是同一个：读 AE2 维护的网络默认值。
-              开启后由 AE2 的快速计划计算，大订单可以在秒级出结果；
-              但它是近似算法（不支持替换、不支持通道样板、同一产物有多个样板时只取一份），
-              结果可能与完整计划不同。
-            </Text>
           </View>
 
           <Text style={{ color: colors.textFaint, fontSize: 11 }}>

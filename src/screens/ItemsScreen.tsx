@@ -541,8 +541,16 @@ export default function ItemsScreen({ navigation }: any) {
         </TouchableOpacity>
       </View>
 
-      {/* 分组视图开关：放筛选条而不是头部图标，头部那一排在多数机型上收不到点击 */}
+      {/* 过滤行 */}
       <View style={styles.filterRow}>
+        <TouchableOpacity style={[styles.segBtn, !showAll && styles.segBtnActive]} onPress={() => setShowAll(false)}>
+          <Ionicons name="hammer" size={13} color={!showAll ? colors.accent : colors.textDim} />
+          <Text style={[styles.segText, !showAll && { color: colors.accent }]}>可合成</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={[styles.segBtn, showAll && styles.segBtnActive]} onPress={() => setShowAll(true)}>
+          <Ionicons name="layers" size={13} color={showAll ? colors.accent : colors.textDim} />
+          <Text style={[styles.segText, showAll && { color: colors.accent }]}>全部</Text>
+        </TouchableOpacity>
         <TouchableOpacity
           style={[styles.segBtn, prefs.grouped && styles.segBtnActive]}
           onPress={() => setGrouped(!prefs.grouped)}
@@ -552,7 +560,7 @@ export default function ItemsScreen({ navigation }: any) {
             size={13}
             color={prefs.grouped ? colors.accent : colors.textDim}
           />
-          <Text style={[styles.segText, prefs.grouped && { color: colors.accent }]}>分组视图</Text>
+          <Text style={[styles.segText, prefs.grouped && { color: colors.accent }]}>分组</Text>
         </TouchableOpacity>
         {prefs.grouped ? (
           <TouchableOpacity
@@ -567,22 +575,6 @@ export default function ItemsScreen({ navigation }: any) {
             <Text style={[styles.segText, prefs.hideStored && { color: colors.accent }]}>隐藏已存</Text>
           </TouchableOpacity>
         ) : null}
-        <View style={{ flex: 1 }} />
-        {prefs.grouped ? (
-          <Text style={[styles.segText, { color: colors.textFaint }]}>按状态分段</Text>
-        ) : null}
-      </View>
-
-      {/* 过滤行 */}
-      <View style={styles.filterRow}>
-        <TouchableOpacity style={[styles.segBtn, !showAll && styles.segBtnActive]} onPress={() => setShowAll(false)}>
-          <Ionicons name="hammer" size={13} color={!showAll ? colors.accent : colors.textDim} />
-          <Text style={[styles.segText, !showAll && { color: colors.accent }]}>可合成</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={[styles.segBtn, showAll && styles.segBtnActive]} onPress={() => setShowAll(true)}>
-          <Ionicons name="layers" size={13} color={showAll ? colors.accent : colors.textDim} />
-          <Text style={[styles.segText, showAll && { color: colors.accent }]}>全部</Text>
-        </TouchableOpacity>
         <View style={{ flex: 1 }} />
         <TouchableOpacity
           style={[styles.segBtn, styles.segBtnActive]}
@@ -780,12 +772,20 @@ const styles = themedStyles((colors) => ({
     backgroundColor: colors.warnSoft,
   },
   offlineText: { color: colors.warn, fontSize: 11, flex: 1 },
-  filterRow: { flexDirection: 'row', gap: spacing.s, paddingHorizontal: spacing.l, paddingBottom: spacing.s },
+  // 条目多时允许换行：窄屏上六个胶囊放不进一行
+  filterRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: spacing.l,
+    paddingBottom: spacing.s,
+  },
   segBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    paddingHorizontal: 10,
+    paddingHorizontal: 8,
     paddingVertical: 7,
     borderRadius: radius.full,
     backgroundColor: colors.surfaceAlt,
