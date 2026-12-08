@@ -15,9 +15,10 @@ import { useFocusEffect } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useConfig } from '../config';
-import { ItemStackResp, authFailText, openStream, formatItemCount, parseFrame, itemKey } from '../api';
+import { ItemStackResp, CraftingCPUInfo, authFailText, openStream, formatItemCount, parseFrame, itemKey } from '../api';
 import type { Stream } from '../net/conn';
-import { ItemAccumulator, frameError } from '../frames';
+import { ItemAccumulator, CpuAccumulator, frameError } from '../frames';
+import { groupHomeItems, runningInfoOf, runningKeysOf, type HomeSection } from '../homegroups';
 import { prefetchNames, resolveItem, ResolvedItem } from '../db';
 import { formatAgo, readCache, scopeKey, writeCache } from '../cache';
 import { themedStyles, useTheme, spacing, radius } from '../theme';
@@ -55,11 +56,21 @@ interface Row {
   key: string;
   /** 预计算：模组名（排序用，来自注册名，不查库） */
   mod: string;
+  /** 注册名与 meta（分组视图要与 CPU 列表比对，必须用原始值，不能用显示用的容器物品） */
+  name: string;
+  meta: number;
+  /** 共用注册名的物品（流体滴/源质）：key 带 NBT，只能与 CPU 精确比对 */
+  shared: boolean;
 }
+
+/** 分组视图的一行：段标题或一行格子 */
+type GroupEntry =
+  | { kind: 'header'; key: string; section: HomeSection; title: string; count: number; note?: string }
+  | { kind: 'tiles'; key: string; tiles: Row[] };
 
 export default function ItemsScreen({ navigation }: any) {
   const { colors } = useTheme();
-  const { prefs, pageSize } = useGrid();
+  const { prefs, pageSize, setGrouped, setHideStored } = useGrid();
   const win = useWindowDimensions();
   const db = useSQLiteContext();
   const { config } = useConfig();
@@ -193,6 +204,35 @@ export default function ItemsScreen({ navigation }: any) {
     }, [connect, connKey]),
   );
 
+  // 分组视图要显示「正在合成」，才订阅 CPU 列表；关掉分组就不再占一条连接
+  const [cpus, setCpus] = useState<CraftingCPUInfo[]>([]);
+  const cpuAccRef = useRef(new CpuAccumulator());
+
+  useEffect(() => {
+    if (!prefs.grouped || !config.mainnet) {
+      setCpus([]);
+      return;
+    }
+    let alive = true;
+    // 先用缓存铺一次，避免第一帧到达前「正在合成」整段空着
+    readCache<CraftingCPUInfo[]>(`cpus:${scopeKey(config)}`).then((hit) => {
+      if (alive && hit) setCpus((prev) => (prev.length > 0 ? prev : hit.data));
+    });
+    const { dimid, x, y, z } = config.mainnet;
+    cpuAccRef.current = new CpuAccumulator();
+    const es = openStream(config, 'cpus', { x, y, z, dimid });
+    es.addEventListener('message', (ev: any) => {
+      const frame = parseFrame(ev.data);
+      if (!frame || frameError(frame)) return;
+      if (cpuAccRef.current.apply(frame) === 'heartbeat') return;
+      setCpus(cpuAccRef.current.list());
+    });
+    return () => {
+      alive = false;
+      es.close();
+    };
+  }, [prefs.grouped, config]);
+
   // 搜索防抖
   useEffect(() => {
     const kw = keyword.trim().toLowerCase();
@@ -214,15 +254,21 @@ export default function ItemsScreen({ navigation }: any) {
    */
   const base = useMemo(() => {
     const t0 = now();
-    const list: Row[] = raw.map((r) => ({
-      res: resolveItem(db, { name: r.item_name, meta: r.meta, nbt: r.nbt }),
-      count: r.count,
-      craftable: r.craftable,
+    const list: Row[] = raw.map((r) => {
       // key 必须带上 nbt：流体滴共用 ae2fc:fluid_drop:0，不带 nbt 的话 771 条流体全是重复 key，
       // FlatList 会把它们当成同一项（只渲染一条，甚至全部丢弃）
-      key: itemKey(r.item_name, r.meta, r.nbt),
-      mod: r.item_name.split(':')[0] ?? '',
-    }));
+      const key = itemKey(r.item_name, r.meta, r.nbt);
+      return {
+        res: resolveItem(db, { name: r.item_name, meta: r.meta, nbt: r.nbt }),
+        count: r.count,
+        craftable: r.craftable,
+        key,
+        mod: r.item_name.split(':')[0] ?? '',
+        name: r.item_name,
+        meta: r.meta,
+        shared: key !== `${r.item_name}|${r.meta}`,
+      };
+    });
     perfLog('items.resolve', `${raw.length} 条 · ${now() - t0}ms`);
     return list;
   }, [raw, db]);
@@ -266,6 +312,48 @@ export default function ItemsScreen({ navigation }: any) {
     }
     return list;
   }, [base, raw, db, kwApplied, kinds, sortKey, sortAsc]);
+
+  /** 分组视图的数据：段标题 + 每行格子。段内顺序沿用上面的排序结果 */
+  const groupEntries: GroupEntry[] = useMemo(() => {
+    if (!prefs.grouped) return [];
+    const running = runningKeysOf(cpus);
+    const info = runningInfoOf(cpus);
+    const groups = groupHomeItems(rows, running, { hideStored: prefs.hideStored });
+    const entries: GroupEntry[] = [];
+    for (const g of groups) {
+      const note =
+        g.section === 'crafting'
+          ? [...new Set(g.items.map((r) => info.get(r.shared ? r.key : `${r.name}|${r.meta}`)?.cpuName).filter(Boolean))]
+              .join('、') || undefined
+          : undefined;
+      entries.push({ kind: 'header', key: `h:${g.section}`, section: g.section, title: g.title, count: g.items.length, note });
+      for (let i = 0; i < g.items.length; i += prefs.columns) {
+        entries.push({ kind: 'tiles', key: `r:${g.section}:${i}`, tiles: g.items.slice(i, i + prefs.columns) });
+      }
+    }
+    return entries;
+  }, [prefs.grouped, prefs.hideStored, prefs.columns, rows, cpus]);
+
+  /** 分组行的渲染：一行若干格子，宽度与平铺视图一致。
+   *  这里用函数声明：它与 renderItem 互相引用，靠声明提升打破顺序依赖。 */
+  function renderGroupEntry({ item }: { item: GroupEntry }) {
+      if (item.kind === 'header') {
+        return (
+          <View style={styles.groupHeader}>
+            <Text style={styles.groupTitle}>{item.title}</Text>
+            <Text style={styles.groupCount}>{item.count} 个</Text>
+            {item.note ? <Text style={styles.groupNote}>{item.note}</Text> : null}
+          </View>
+        );
+      }
+      return (
+        <View style={{ flexDirection: 'row', gap: spacing.s }}>
+          {item.tiles.map((t) => (
+            <React.Fragment key={t.key}>{renderItem({ item: t })}</React.Fragment>
+          ))}
+        </View>
+      );
+  }
 
   /** 网格宽度 → 单个格子宽度 → 图标尺寸（列数越多格子越小） */
   const tileW = Math.max(24, (win.width - spacing.m * 2 - spacing.s * (prefs.columns - 1)) / prefs.columns);
@@ -317,7 +405,8 @@ export default function ItemsScreen({ navigation }: any) {
 
   const numColumns = prefs.columns;
   /** 翻页模式：只渲染当前页；无限下滑模式：整份列表交给 FlatList 虚拟化 */
-  const paged = prefs.mode === 'page';
+  // 分组视图按段铺开，翻页会把一段拆到两页，这里固定为无限下滑
+  const paged = prefs.mode === 'page' && !prefs.grouped;
   const pageCount = Math.max(1, Math.ceil(rows.length / pageSize));
   const safePage = Math.min(page, pageCount - 1);
   /** 当前页要显示的物品：分页大小 = 列数 × 每页行数 */
@@ -452,6 +541,38 @@ export default function ItemsScreen({ navigation }: any) {
         </TouchableOpacity>
       </View>
 
+      {/* 分组视图开关：放筛选条而不是头部图标，头部那一排在多数机型上收不到点击 */}
+      <View style={styles.filterRow}>
+        <TouchableOpacity
+          style={[styles.segBtn, prefs.grouped && styles.segBtnActive]}
+          onPress={() => setGrouped(!prefs.grouped)}
+        >
+          <Ionicons
+            name={prefs.grouped ? 'albums' : 'albums-outline'}
+            size={13}
+            color={prefs.grouped ? colors.accent : colors.textDim}
+          />
+          <Text style={[styles.segText, prefs.grouped && { color: colors.accent }]}>分组视图</Text>
+        </TouchableOpacity>
+        {prefs.grouped ? (
+          <TouchableOpacity
+            style={[styles.segBtn, prefs.hideStored && styles.segBtnActive]}
+            onPress={() => setHideStored(!prefs.hideStored)}
+          >
+            <Ionicons
+              name={prefs.hideStored ? 'eye-off' : 'eye-outline'}
+              size={13}
+              color={prefs.hideStored ? colors.accent : colors.textDim}
+            />
+            <Text style={[styles.segText, prefs.hideStored && { color: colors.accent }]}>隐藏已存</Text>
+          </TouchableOpacity>
+        ) : null}
+        <View style={{ flex: 1 }} />
+        {prefs.grouped ? (
+          <Text style={[styles.segText, { color: colors.textFaint }]}>按状态分段</Text>
+        ) : null}
+      </View>
+
       {/* 过滤行 */}
       <View style={styles.filterRow}>
         <TouchableOpacity style={[styles.segBtn, !showAll && styles.segBtnActive]} onPress={() => setShowAll(false)}>
@@ -497,6 +618,24 @@ export default function ItemsScreen({ navigation }: any) {
         <EmptyState icon="cube-outline" title="没有匹配的物品" subtitle={keyword ? '换个关键词试试' : 'ME 网络里没有存储物品'} />
       ) : (
         <View style={{ flex: 1 }}>
+          {prefs.grouped ? (
+            <FlatList<GroupEntry>
+              ref={listRef as any}
+              key={'group-' + numColumns + '-' + (prefs.hideStored ? 'hide' : 'show')}
+              style={{ flex: 1 }}
+              data={groupEntries}
+              renderItem={renderGroupEntry}
+              keyExtractor={(e) => e.key}
+              contentContainerStyle={{ padding: spacing.m, gap: spacing.s }}
+              initialNumToRender={30}
+              maxToRenderPerBatch={24}
+              windowSize={7}
+              removeClippedSubviews
+              ListFooterComponent={
+                rows.length > 0 ? <Text style={styles.listEnd}>共 {rows.length} 个物品 · 已经到底了</Text> : null
+              }
+            />
+          ) : (
           <FlatList
             ref={listRef}
             key={`grid-${numColumns}-${prefs.mode}`}
@@ -518,6 +657,7 @@ export default function ItemsScreen({ navigation }: any) {
               !paged && rows.length > 0 ? <Text style={styles.listEnd}>共 {rows.length} 个物品 · 已经到底了</Text> : null
             }
           />
+          )}
           {paged && pageCount > 1 ? (
             <View style={styles.pager}>
               <TouchableOpacity
@@ -710,6 +850,11 @@ const styles = themedStyles((colors) => ({
     shadowOffset: { width: 0, height: 2 },
   },
   listEnd: { color: colors.textFaint, fontSize: 11, textAlign: 'center', paddingVertical: spacing.l },
+  /** 分组视图的段标题 */
+  groupHeader: { flexDirection: 'row', alignItems: 'baseline', gap: spacing.s, paddingTop: spacing.m, paddingBottom: 2 },
+  groupTitle: { color: colors.text, fontSize: 14, fontWeight: '600' },
+  groupCount: { color: colors.textFaint, fontSize: 11 },
+  groupNote: { color: colors.accent, fontSize: 11, marginLeft: 'auto' },
   modalMask: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.55)',
