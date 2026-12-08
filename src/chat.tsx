@@ -10,7 +10,8 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { isConfigComplete, openStream, sendChat } from './api';
 import type { ChatFrame, ServerConfig } from './api';
 import { useConfig } from './config';
-import { getActiveAccount, getActiveAccountId, setChatName as persistChatName } from './accounts';
+import { getActiveAccountId, getChatName, setChatName as persistChatName } from './accounts';
+import { cleanChatName } from './chatname';
 import { appendAll, clearScope, loadRecent } from './chatlog';
 import type { StoredMsg } from './chatlog';
 import { serverKey } from './cache';
@@ -18,7 +19,6 @@ import { warmup } from './zhdict';
 
 /** 内存里最多留这么多条（再多也没人往下翻，SQLite 里还有完整的 7 天） */
 const MAX_IN_MEMORY = 600;
-const MAX_NAME = 16;
 
 export type ChatStatus = 'idle' | 'connecting' | 'online' | 'error';
 
@@ -53,16 +53,6 @@ function keyOf(m: { boot: number; seq: number }): string {
 function merge(prev: ChatMessage[], add: ChatMessage[]): ChatMessage[] {
   const out = prev.concat(add).sort((a, b) => a.ts - b.ts || a.seq - b.seq);
   return out.length > MAX_IN_MEMORY ? out.slice(out.length - MAX_IN_MEMORY) : out;
-}
-
-/** 与服务端 `ChatHub.sanitize` 对齐：去方括号/格式码/控制符，按码点截到 16 */
-function cleanName(raw: string): string {
-  const stripped = raw
-    .replace(/§./g, '')
-    .replace(/[\u0000-\u001F\u007F-\u009F]/g, ' ')
-    .replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, '')
-    .replace(/[\[\]]/g, '');
-  return Array.from(stripped).slice(0, MAX_NAME).join('').replace(/\s+/g, ' ').trim();
 }
 
 export function ChatProvider({ children }: { children: React.ReactNode }) {
@@ -105,7 +95,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   // 昵称跟账号走：切账号时重新读
   useEffect(() => {
     try {
-      setNameState(cleanName(getActiveAccount().chatName ?? ''));
+      setNameState(getChatName());
     } catch {
       setNameState('');
     }
@@ -207,7 +197,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   }, [scope, connKey, ready]);
 
   const setName = useCallback((next: string) => {
-    const v = cleanName(next);
+    const v = cleanChatName(next);
     setNameState(v);
     try {
       persistChatName(getActiveAccountId(), v);
