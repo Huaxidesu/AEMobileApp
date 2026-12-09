@@ -15,8 +15,8 @@ const ROWS: QuantityRow[] = ['mul', 'addSmall', 'addLarge'];
 
 const HINTS: Record<QuantityRow, string> = {
   mul: '对输入框里的数量做乘法，点一次算一次。默认 1 / 2 / 10 / 100。',
-  addSmall: '小额加法，用来补零头。默认 1 / 64 / 100 / 1000。',
-  addLarge: '大额加法，适合后期成批下单。默认 1k / 1M / 1G / 1T。',
+  addSmall: '小额加法，用来补零头。默认 1 / 64 / 100 / 1000。输入框为空时从 0 起算。',
+  addLarge: '大额加法，适合后期成批下单。默认 1k / 1M / 1G / 1T。输入框为空时从 0 起算。',
 };
 
 export default function QuantityKeysScreen() {
