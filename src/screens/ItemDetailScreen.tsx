@@ -203,15 +203,6 @@ export default function ItemDetailScreen({ route, navigation }: any) {
             />
           </View>
 
-          <Text style={{ color: colors.textFaint, fontSize: 11 }}>
-            按钮都是对当前数值做运算，连点会叠加。后缀不区分大小写：k = 千，m = 百万，g = 十亿，t = 万亿。
-            按钮数值可在 设置 → 下单快捷键 里改。
-          </Text>
-          {isFluid ? (
-            <Text style={{ color: colors.textFaint, fontSize: 11 }}>
-              流体按 mB 下单，1 B = 1000 mB（游戏里 AE 流体终端也是这个单位）。
-            </Text>
-          ) : null}
           {isEssentia ? (
             <Text style={{ color: colors.textFaint, fontSize: 11 }}>
               源质要素走神秘时代的要素样板（比如 Aer = 2 个风之碎片），能不能下单看服务器里有没有对应样板。

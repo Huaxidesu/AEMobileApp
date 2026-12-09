@@ -4,6 +4,7 @@ import {
   parseQuantity,
   isValidQuantity,
   applyOp,
+  parseAddBase,
   formatShort,
   formatItemCount,
   QUANTITY_MAX,
@@ -92,15 +93,44 @@ test('乘法运算读当前值后相乘', () => {
 });
 
 test('加法运算读当前值后相加', () => {
-  assert.equal(applyOp('', { kind: 'add', value: 1 }), '2');
   assert.equal(applyOp('1k', { kind: 'add', value: 1 }), '1001');
   assert.equal(applyOp('64', { kind: 'add', value: 1000 }), '1064');
+  assert.equal(applyOp('1', { kind: 'add', value: 5 }), '6');
+});
+
+test('输入框空着时加法从 0 起算，不含隐含的 1', () => {
+  assert.equal(applyOp('', { kind: 'add', value: 1000 }), '1000');
+  assert.equal(applyOp('   ', { kind: 'add', value: 64 }), '64');
+  assert.equal(applyOp('', { kind: 'add', value: 1 }), '1');
+});
+
+test('加法起点函数：空与非法为 0，正常数字照原值', () => {
+  assert.equal(parseAddBase(''), 0);
+  assert.equal(parseAddBase('  '), 0);
+  assert.equal(parseAddBase('0'), 0);
+  assert.equal(parseAddBase('abc'), 0);
+  assert.equal(parseAddBase('1'), 1);
+  assert.equal(parseAddBase('1k'), 1000);
+  assert.equal(parseAddBase('1.5m'), 1500000);
+});
+
+test('0 与看不懂的写法在加法里也按 0 起算', () => {
+  assert.equal(applyOp('0', { kind: 'add', value: 5 }), '5');
+  assert.equal(applyOp('0.5', { kind: 'add', value: 5 }), '5');
+  assert.equal(applyOp('看不懂', { kind: 'add', value: 5 }), '5');
+  // 下单该按 1 计：非法写法依旧只影响按钮起点，不影响 parseQuantity
+  assert.equal(parseQuantity('看不懂'), 1);
 });
 
 test('连点叠加', () => {
   let text = '';
   for (let i = 0; i < 3; i++) text = applyOp(text, { kind: 'add', value: 1000 });
-  assert.equal(text, '3001');
+  assert.equal(text, '3000');
+});
+
+test('乘法行的空串仍按 1 参与，不受加法起点影响', () => {
+  assert.equal(applyOp('', { kind: 'mul', value: 100 }), '100');
+  assert.equal(applyOp('0', { kind: 'mul', value: 100 }), '100');
 });
 
 test('超出安全整数时截断到上限', () => {

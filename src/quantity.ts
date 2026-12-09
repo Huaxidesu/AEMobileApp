@@ -47,16 +47,38 @@ export function isValidQuantity(text: string): boolean {
   return !suffix || SUFFIX[suffix] != null;
 }
 
+/**
+ * 加法按钮的起点值：输入框空着、写着 0 或看不懂时都算 0。
+ *
+ * 与 {@link parseQuantity} 的差别只在「空串」与「非法」这两档：下单时留空按 1 件，
+ * 但加法按钮从 0 起算——空输入点 +1k 应当得到 1000，而不是 1001。
+ * 输入框里明确写着 1 时仍按 1 参与运算。
+ */
+export function parseAddBase(text: string): number {
+  const matched = PATTERN.exec(text.trim());
+  if (!matched) return 0;
+  const base = Number(matched[1]);
+  const suffix = matched[2].toLowerCase();
+  const scale = suffix ? SUFFIX[suffix] : 1;
+  if (scale == null) return 0;
+  const value = Math.floor(base * scale);
+  if (!Number.isFinite(value) || value < 1) return 0;
+  return Math.min(value, QUANTITY_MAX);
+}
+
 export type QuantityOp = { kind: 'mul' | 'add'; value: number };
 
 /**
  * 对当前输入做一次运算，返回写回输入框的文本。
  *
- * 读的是解析后的实际值（空串按 1），所以连点会逐次叠加；结果同样是整数且不小于 1。
+ * 乘法读解析后的实际值（空串按 1），加法读 {@link parseAddBase}（空串按 0），
+ * 所以两排加法按钮在空输入时得到的就是按钮上的数值本身，连点逐次叠加；
+ * 结果同样是整数且不小于 1。
  */
 export function applyOp(text: string, op: QuantityOp): string {
-  const current = parseQuantity(text);
-  const next = op.kind === 'mul' ? current * op.value : current + op.value;
+  const next = op.kind === 'mul'
+    ? parseQuantity(text) * op.value
+    : parseAddBase(text) + op.value;
   if (!Number.isFinite(next)) return String(QUANTITY_MAX);
   const value = Math.floor(next);
   return String(Math.min(Math.max(value, 1), QUANTITY_MAX));
