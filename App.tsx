@@ -21,6 +21,7 @@ import { CraftPrefsProvider } from './src/craftprefs';
 import { getAuxSignature, resolveActiveDb, subscribeActiveDb } from './src/iconpack';
 import { clearDbCaches } from './src/db';
 import { attachAux, ensureNameIndex } from './src/dbs';
+import { isTransientDbError } from './src/dberror';
 import { perfLog } from './src/perf';
 
 /** 模块加载时刻（≈ JS 主线程启动），用来量启动各段的耗时 */
@@ -69,6 +70,8 @@ function AppBody() {
   const [booted, setBooted] = useState(false);
   /** 打开图标库失败：必须显示出来，否则用户看到的是一片黑 */
   const [dbError, setDbError] = useState<string | null>(null);
+  /** 重开计数：只在「连接关闭竞态」时自增，用来把 SQLiteProvider 换一个 key 重新挂载 */
+  const [dbEpoch, setDbEpoch] = useState(0);
   /**
    * 图标字体必须显式预加载。
    * @expo/vector-icons 是在**第一次渲染某个图标时**才去加载 ttf 的，
@@ -108,9 +111,39 @@ function AppBody() {
     return subscribeActiveDb(refresh);
   }, [refresh]);
 
+  /** 自动重开次数上限：瞬时错误重开一次就够，连续失败说明不是竞态，交给失败页 */
+  const reopenRef = useRef(0);
+
   const openDbFailed = useCallback((e: Error) => {
+    const message = e?.message ?? String(e);
     console.warn('[db] open failed', e);
-    setDbError(e?.message ?? String(e));
+    if (isTransientDbError(message) && reopenRef.current < 1) {
+      // 原生层关闭连接是异步的：立刻重开还会拿到正在关闭的句柄，
+      // 隔一小段时间让 close 走完再重挂 Provider。
+      // 只改 dbName 不会重建（值没变），必须靠 epoch 参与 key 才会真的重挂。
+      reopenRef.current += 1;
+      console.warn('[db] 连接关闭竞态，稍后重开');
+      setTimeout(() => setDbEpoch((n) => n + 1), 200);
+      return;
+    }
+    setDbError(message);
+  }, []);
+
+  /**
+   * 打开库时的初始化回调**必须是稳定引用**。
+   *
+   * expo-sqlite 的 SQLiteProvider 把 onInit 放进 useEffect 的依赖数组
+   * （`[databaseName, options, onInit]`），引用一变就「关旧连接 + 开新连接」。
+   * 这里原先写成内联箭头函数，每次渲染都是新引用，于是每次重渲染都会重开一次库；
+   * 而原生层按文件名复用连接、关闭又是异步的，紧接着的重开就会拿到正在关闭的句柄，
+   * 报 `Access to closed resource` —— 表现为「图标库打不开」，点重试才恢复。
+   *
+   * 依赖为空：attachAux 只依赖全局的生效库名，不需要随渲染变化。
+   */
+  const initDb = useCallback(async (db: Parameters<typeof attachAux>[0]) => {
+    const t0 = Date.now();
+    await attachAux(db);
+    perfLog('boot.dbOpen+attach', `${Date.now() - t0}ms · 总计 ${Date.now() - BOOT_T0}ms`);
   }, []);
 
   /**
@@ -144,14 +177,10 @@ function AppBody() {
             </ConfigProvider>
           ) : dbName && auxReady ? (
             <SQLiteProvider
-              key={`${dbName}|${auxSig}`}
+              key={`${dbName}|${auxSig}|${dbEpoch}`}
               databaseName={dbName}
               // attachAux 在「库已打开」之后才跑，所以它的耗时点也就是 SQLite 打开完成点
-              onInit={async (db) => {
-                const t0 = Date.now();
-                await attachAux(db);
-                perfLog('boot.dbOpen+attach', `${Date.now() - t0}ms · 总计 ${Date.now() - BOOT_T0}ms`);
-              }}
+              onInit={initDb}
               onError={openDbFailed}
             >
               <ConfigProvider>
