@@ -59,7 +59,11 @@ export default function SettingsScreen({ navigation }: any) {
   return (
     <View style={styles.screen}>
       <View style={[styles.header, { paddingTop: spacing.l + insets.top }]}>
-        <Text style={styles.title}>设置</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
+          <Text style={styles.title}>设置</Text>
+          {/* 版本号常驻标题行：玩家确认装的是哪一版不用再进「关于」 */}
+          <Text style={styles.headerVersion}>v{APP_VERSION}</Text>
+        </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 }}>
           <StatusDot ok={complete} />
           <Text style={styles.subtitle}>
@@ -293,5 +297,6 @@ const styles = themedStyles((colors) => ({
     paddingBottom: spacing.s,
   },
   title: { color: colors.text, fontSize: 22, fontWeight: '800' },
+  headerVersion: { color: colors.accent, fontSize: 12, fontWeight: '600', letterSpacing: 0.5 },
   subtitle: { color: colors.textFaint, fontSize: 11 },
 }));
