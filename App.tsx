@@ -22,6 +22,7 @@ import { getAuxSignature, resolveActiveDb, subscribeActiveDb } from './src/iconp
 import { clearDbCaches } from './src/db';
 import { attachAux, ensureNameIndex } from './src/dbs';
 import { isTransientDbError } from './src/dberror';
+import { APP_VERSION } from './src/appinfo';
 import { perfLog } from './src/perf';
 
 /** 模块加载时刻（≈ JS 主线程启动），用来量启动各段的耗时 */
@@ -297,6 +298,8 @@ function BootOverlay({ visible, status }: { visible: boolean; status: string }) 
       </Animated.View>
       <Animated.View style={[styles.bootText, { opacity: textIn, transform: [{ translateY: textY }] }]}>
         <Text style={styles.bootTitle}>AEMobile</Text>
+        {/* 版本号放在启动页：玩家升级后第一眼就能确认装的是哪一版 */}
+        <Text style={styles.bootVersion}>v{APP_VERSION}</Text>
         <Text style={styles.bootSub}>GTNH AE 网络监控</Text>
         <ActivityIndicator color={colors.accent} style={{ marginTop: spacing.m }} />
         <Text style={styles.bootStatus}>{status}</Text>
@@ -373,6 +376,7 @@ const styles = themedStyles((colors) => ({
     gap: 4,
   },
   bootTitle: { color: colors.text, fontSize: 22, fontWeight: '800', letterSpacing: 2 },
+  bootVersion: { color: colors.accent, fontSize: 12, fontWeight: '600', letterSpacing: 1, marginTop: 2 },
   bootSub: { color: colors.textFaint, fontSize: 11, letterSpacing: 1 },
   bootStatus: { color: colors.textFaint, fontSize: 11, marginTop: 2, letterSpacing: 0.5 },
   fail: {

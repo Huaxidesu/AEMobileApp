@@ -12,6 +12,7 @@ import { GhostButton, PrimaryButton, StyledInput } from '../components';
 import { showToast } from '../toast';
 import { importBundleFromPicker } from '../bundle';
 import { downloadAndInstall, fetchManifest, getManifestUrl, normalizeManifestUrl, setManifestUrl } from '../iconpack';
+import { APP_VERSION } from '../appinfo';
 
 export default function SetupScreen({ onDone }: { onDone: () => void }) {
   const { colors } = useTheme();
@@ -116,6 +117,8 @@ export default function SetupScreen({ onDone }: { onDone: () => void }) {
         <Text style={styles.hint}>
           服务器地址、线路、图标源以后都能在「设置」里改。图标是各模组的艺术作品，不随安装包分发。
         </Text>
+        {/* 首次使用页也标版本：新装用户还没进过设置，这里是唯一能看到版本号的地方 */}
+        <Text style={styles.version}>v{APP_VERSION}</Text>
       </ScrollView>
     </SafeAreaView>
   );
@@ -138,4 +141,5 @@ const styles = themedStyles((colors) => ({
   progressRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.s },
   progressText: { color: colors.textFaint, fontSize: 11 },
   hint: { color: colors.textFaint, fontSize: 11, lineHeight: 17, marginTop: spacing.m },
+  version: { color: colors.accent, fontSize: 11, marginTop: spacing.m, textAlign: 'center', opacity: 0.85 },
 }));
