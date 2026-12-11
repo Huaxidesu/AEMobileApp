@@ -23,7 +23,7 @@ class MainApplication : Application(), ReactApplication {
           override fun getPackages(): List<ReactPackage> {
             // 保活与通知是本工程自带的原生模块，不走自动链接，手工注册
             val packages = PackageList(this).packages
-            packages.add(KeepAlivePackage())
+            packages.add(AeNativePackage())
             return packages
           }
 
