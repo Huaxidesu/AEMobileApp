@@ -1,7 +1,7 @@
 // 下单页三排快捷按钮的数值。和主题一样存 SecureStore，改完立刻生效（下单页订阅这个 context）。
 import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
 import * as SecureStore from 'expo-secure-store';
-import { sanitizeOps, OP_SET_SIZE } from './quantity';
+import { isLegacyAddSmall, sanitizeOps, OP_SET_SIZE } from './quantity';
 
 export interface QuantityPrefs {
   /** 第一排：对当前值做乘法 */
@@ -16,7 +16,7 @@ export type QuantityRow = keyof QuantityPrefs;
 
 export const DEFAULT_QUANTITY_PREFS: QuantityPrefs = {
   mul: [1, 2, 10, 100],
-  addSmall: [1, 64, 100, 1000],
+  addSmall: [1, 10, 100, 1000],
   addLarge: [1000, 1000000, 1000000000, 1000000000000],
 };
 
@@ -28,6 +28,17 @@ export const QUANTITY_ROW_LABELS: Record<QuantityRow, string> = {
 
 const KEY = 'ui.quantity';
 
+/**
+ * 旧默认值 → 新默认值的一次性迁移。
+ *
+ * 老用户 SecureStore 里存着旧默认值，只改常量对他们无效，所以在这里替换一次：
+ * **只有整排仍等于旧默认值时才换**，玩家自己调过的保持原样（判定见 quantity.ts）。
+ */
+function migrateLegacy(raw: any): any {
+  if (!isLegacyAddSmall(raw?.addSmall)) return raw;
+  return { ...raw, addSmall: DEFAULT_QUANTITY_PREFS.addSmall.slice() };
+}
+
 function cleanPrefs(raw: any): QuantityPrefs {
   return {
     mul: sanitizeOps(raw?.mul, DEFAULT_QUANTITY_PREFS.mul),
@@ -38,7 +49,18 @@ function cleanPrefs(raw: any): QuantityPrefs {
 
 function loadPrefs(): QuantityPrefs {
   try {
-    return cleanPrefs(JSON.parse(SecureStore.getItem(KEY) ?? 'null'));
+    const stored = JSON.parse(SecureStore.getItem(KEY) ?? 'null');
+    const migrated = migrateLegacy(stored);
+    const prefs = cleanPrefs(migrated);
+    // 迁移过就立刻写回，避免每次启动都算一遍
+    if (migrated !== stored) {
+      try {
+        SecureStore.setItem(KEY, JSON.stringify(prefs));
+      } catch {
+        // 存不下就只在本次运行里生效
+      }
+    }
+    return prefs;
   } catch {
     return DEFAULT_QUANTITY_PREFS;
   }

@@ -199,7 +199,9 @@ export class TaskAccumulator {
       const nbt = f.n ?? {};
       f.d.forEach((row: any[], i: number) => {
         const [name, meta, present, sent, remaining, crafting, missing] = row;
-        this.map.set(itemKey(name, meta), {
+        const rowNbt = nbt[String(i)] ?? null;
+        // 键必须带 NBT：改名物品与流体滴都靠它区分，否则多行互相覆盖
+        this.map.set(itemKey(name, meta, rowNbt), {
           name,
           meta,
           numberPresent: present,
@@ -207,7 +209,7 @@ export class TaskAccumulator {
           numberRemainingToCraft: remaining,
           crafting: !!crafting,
           missing,
-          nbt: nbt[String(i)] ?? null,
+          nbt: rowNbt,
         });
       });
       this.sid = f.sid;
@@ -215,9 +217,9 @@ export class TaskAccumulator {
     } else if (kind === 'delta') {
       const f = frame as Extract<SseFrame, { t: 'd' }>;
       (f.c ?? []).forEach((row: any[]) => {
-        const [name, meta, sent, remaining] = row;
+        const [name, meta, sent, remaining, rowNbt] = row;
         if (typeof name !== 'string') return;
-        const k = itemKey(name, meta);
+        const k = itemKey(name, meta, rowNbt);
         const prev = this.map.get(k);
         if (prev) {
           this.map.set(k, { ...prev, numberSent: sent, numberRemainingToCraft: remaining });
@@ -230,7 +232,7 @@ export class TaskAccumulator {
             numberRemainingToCraft: remaining,
             crafting: true,
             missing: 0,
-            nbt: null,
+            nbt: rowNbt ?? null,
           });
         }
       });
@@ -252,7 +254,7 @@ export class TaskAccumulator {
 
   seed(list: CraftTaskItem[]): void {
     this.map.clear();
-    list.forEach((t) => this.map.set(itemKey(t.name, t.meta), t));
+    list.forEach((t) => this.map.set(itemKey(t.name, t.meta, t.nbt), t));
   }
 }
 

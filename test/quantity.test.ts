@@ -9,6 +9,7 @@ import {
   formatItemCount,
   QUANTITY_MAX,
   sanitizeOps,
+  isLegacyAddSmall,
 } from '../src/quantity.ts';
 
 test('回显与输入用同一套倍率：写 20k 就显示 20K', () => {
@@ -156,4 +157,13 @@ test('快捷按钮数值的清洗', () => {
   assert.deepEqual(sanitizeOps([5, 0, -1, 'a'], fallback), [5, 2, 10, 100]);
   assert.deepEqual(sanitizeOps([1, 2, 3, 4, 5], fallback), [1, 2, 3, 4]);
   assert.deepEqual(sanitizeOps([1e30, 2, 3, 4], fallback), [QUANTITY_MAX, 2, 3, 4]);
+});
+
+test('旧加法排默认值能被识别（用于一次性迁移）', () => {
+  assert.equal(isLegacyAddSmall([1, 64, 100, 1000]), true);
+  // 玩家调过任意一格就不算旧默认值
+  assert.equal(isLegacyAddSmall([1, 10, 100, 1000]), false);
+  assert.equal(isLegacyAddSmall([2, 64, 100, 1000]), false);
+  assert.equal(isLegacyAddSmall(null), false);
+  assert.equal(isLegacyAddSmall([1, 64]), false);
 });

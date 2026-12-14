@@ -7,6 +7,7 @@
 // 契约：AEMobile/doc/传输协议与安全.md
 import TcpSocket from 'react-native-tcp-socket';
 import { normalizeToken, setClockOffset } from './auth';
+import { itemKeyOf } from './itementity';
 import { Stream, probeServer, requestOnce, tcp } from './net/conn';
 import { entryForHost, loadCachedServerList } from './serverlist';
 
@@ -463,14 +464,16 @@ export const FLUID_DROP = 'ae2fc:fluid_drop';
 export const ESSENTIA = 'thaumicenergistics:essentia';
 
 /**
- * 物品键。**流体滴必须带 NBT** —— 所有流体共用 `ae2fc:fluid_drop:0`，
- * 只用 name|meta 做键的话它们会在 map 里互相覆盖，App 里永远只看到最后一条流体。
- * 其它物品故意不带 NBT（否则几千个附魔剑会变成几千行）。
- * 规则必须和服务端 StreamState.key 一致。
+ * 物品键。**流体滴、源质、改名物品都必须带 NBT 区分**：
+ * - 所有流体共用 `ae2fc:fluid_drop:0`，只用 name|meta 会互相覆盖；
+ * - 改名物品（GTNH 常拿改名的纸代表一整套机器）name+meta 与原物品相同，
+ *   只有 display.Name 不同，不带改名值就会全部覆盖成一条。
+ *
+ * 其它物品故意不带 NBT（否则几千把附魔剑会变成几千行）。
+ * 规则必须和服务端 `StreamState.key` 一致。
  */
 export function itemKey(name: string, meta: number, nbt?: string | null): string {
-  if (nbt && (name === FLUID_DROP || name === ESSENTIA)) return `${name}|${meta}|${nbt}`;
-  return `${name}|${meta}`;
+  return itemKeyOf(name, meta, nbt);
 }
 
 export { normalizeToken } from './auth';

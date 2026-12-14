@@ -138,6 +138,24 @@ export function formatShort(n: number): string {
 export const OP_SET_SIZE = 4;
 
 /**
+ * 3.6.4 及更早版本的加法排默认值。
+ *
+ * 64 这个档位在实际下单里很少用得上（整合包下单通常是 10 或 100 的倍数），
+ * 3.6.5 起改为 `1 / 10 / 100 / 1000`。
+ */
+export const LEGACY_ADD_SMALL = [1, 64, 100, 1000];
+
+/**
+ * 判断存下来的加法排是不是「原封不动的旧默认值」。
+ *
+ * 只有整排逐项等于旧默认值才算：玩家自己调过的任何一格都不该被覆盖。
+ */
+export function isLegacyAddSmall(input: unknown): boolean {
+  if (!Array.isArray(input) || input.length !== LEGACY_ADD_SMALL.length) return false;
+  return LEGACY_ADD_SMALL.every((v, i) => Number(input[i]) === v);
+}
+
+/**
  * 清洗设置里存下来的按钮数值：不合法的项用默认值补，多余的丢弃，缺的补齐。
  *
  * 0、负数、非数字都算不合法（乘 0 或加负数没有意义）；超过上限的截断到 {@link QUANTITY_MAX}。
