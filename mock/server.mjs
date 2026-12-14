@@ -89,6 +89,35 @@ nbt_items.forEach((it, i) => {
     });
   }
 });
+// 改名物品：GTNH 整合包常用「改名的纸」代表一整套机器，一次下单就能拿到整套。
+// 这些行的 name + meta 完全相同（都是 minecraft:paper:0），只有 display.Name 不同，
+// 用来验证 App 侧不会把它们覆盖成一条。
+/** 造一份只含 display.Name 的 NBT（1.7.10 标签流，base64） */
+function renamedNbt(text) {
+  const name = Buffer.from(text, "utf8");
+  return Buffer.concat([
+    Buffer.from([0x0a, 0x00, 0x00]),                 // 根复合标签
+    Buffer.from([0x0a, 0x00, 0x07]),                 // display 复合标签
+    Buffer.from("display", "utf8"),
+    Buffer.from([0x08, 0x00, 0x04]),                 // Name 字符串
+    Buffer.from("Name", "utf8"),
+    Buffer.from([(name.length >> 8) & 0xff, name.length & 0xff]),
+    name,
+    Buffer.from([0x00]),                             // display 结束
+    Buffer.from([0x00]),                             // 根结束
+  ]).toString("base64");
+}
+
+["高压机器套装", "低压机器套装", "AE2 压印器", "装配线主机", "蒸馏塔"].forEach((label, i) => {
+  storedItems.push({
+    item_name: "minecraft:paper",
+    count: 100 * (i + 1),
+    craftable: true,
+    meta: 0,
+    nbt: renamedNbt(label),
+  });
+});
+
 fluids.forEach((f, i) => {
   if (i % 2 === 0) {
     storedItems.push({

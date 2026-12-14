@@ -12,6 +12,7 @@
 // 调用方注意：`icon` / `aspectTint` 是 getter，展开对象（`{...item}`）会触发查询。
 // 列表页请把解析结果整体持有（见 ItemsScreen 的 Row），不要逐字段拷贝。
 import { SQLiteDatabase } from 'expo-sqlite';
+import { readRename } from './itementity';
 var NBT = require('parsenbt-js');
 
 /** 名字缓存条数上限：每条只有一个字符串，9 万条约 3MB，够覆盖多个服务器的物品表 */
@@ -647,11 +648,23 @@ export function resolveItem(db: SQLiteDatabase, raw: { name: string; meta: numbe
     }
   }
 
+  // 改名物品：显示名用改名值，图标仍用原始物品的 —— 否则一整套机器全显示成「纸」。
+  // 这里只解析一次 NBT，普通物品（nbt 为空）完全不走这条路径。
+  if (raw.nbt && !nbtobj) {
+    try {
+      nbtobj = NBT.Reader(base64ToArrayBuffer(raw.nbt));
+    } catch {
+      nbtobj = undefined;
+    }
+  }
+  const renamed = readRename(nbtobj);
+
   return new ResolvedItem(db, {
     name,
     meta,
     nbt: raw.nbt,
     nbtobj,
+    dname: renamed ?? undefined,
     iconKind: 1,
     iconKey: name,
   });

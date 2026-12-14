@@ -17,6 +17,7 @@ import { Chip, EmptyState, ItemIcon, PrimaryButton, ProgressBar } from '../compo
 import { showToast } from '../toast';
 import { useCraftTracks } from '../crafttrack';
 import { buildStartParams } from '../craftrequest';
+import { CpuStatus as CpuStatusShared, cpuStatusOf, cpuStatusText, pickCpu } from '../cpufit';
 
 interface Row {
   key: string;
@@ -38,7 +39,7 @@ interface Row {
  * 一台 CPU 相对本次任务的状态。
  * merge 表示它正在做同一种东西，AE2 会把这次下单并进那个任务（官方 mergeJob），而不是新建一个。
  */
-type CpuStatus = 'ok' | 'busy' | 'small' | 'merge';
+type CpuStatus = CpuStatusShared;
 
 const STATUS_LABEL: Record<CpuStatus, string> = {
   ok: '可用',
@@ -97,30 +98,18 @@ export default function PlanReviewScreen({ route, navigation }: any) {
 
   const canCraft = missingRows.length === 0 || allowMissing;
 
+  // 判定逻辑在 cpufit 里，与单测共用同一份实现
   const statusOf = useCallback(
-    (c: CraftingCPUInfo): CpuStatus => {
-      // AE2 的 storage 是可用存储字节数，装得下才能接这个任务
-      const fits = c.storage >= needBytes;
-      if (c.item != null) {
-        // 与服务端同一个判据：AE2 在 CPU 忙、最终产物同类型、剩余存储够时会把任务并进去
-        // （CraftingCPUCluster.submitJob 内部的 mergeJob，isSameType 只比物品与 meta）
-        const sameType = c.item === request.item && c.meta === request.meta;
-        return sameType && fits ? 'merge' : 'busy';
-      }
-      if (!fits) return 'small';
-      return 'ok';
-    },
+    (c: CraftingCPUInfo): CpuStatus =>
+      cpuStatusOf(c, needBytes, { item: request.item, meta: request.meta }),
     [needBytes, request.item, request.meta],
   );
 
-  /** 可用的 CPU，按 idx 从小到大（也就是界面上从上到下） */
-  const usableCpus = useMemo(
-    () => allCpus.filter((c) => statusOf(c) === 'ok').sort((a, b) => a.idx - b.idx),
-    [allCpus, statusOf],
+  /** 自动分配结果：能装下的里面挑容量最小的，把大 CPU 留给真正需要它的任务 */
+  const autoCpu = useMemo(
+    () => pickCpu(allCpus, needBytes, { item: request.item, meta: request.meta }),
+    [allCpus, needBytes, request.item, request.meta],
   );
-
-  /** 自动分配结果：从上往下的第一台 */
-  const autoCpu = usableCpus[0] ?? null;
 
   // 自动分配：只在用户没手动选过的时候生效
   useEffect(() => {
@@ -211,7 +200,8 @@ export default function PlanReviewScreen({ route, navigation }: any) {
         showToast('合成任务已提交', 'ok');
         navigation.popToTop();
       } else {
-        showToast(resp.message ?? '提交失败', 'bad');
+        // 服务端回的多半是 AE2 的英文原文（容量不足 / CPU 忙 / 缺料），翻成人话
+        showToast(cpuStatusText(resp.message), 'bad');
       }
     } catch {
       showToast('提交失败，请检查网络', 'bad');
