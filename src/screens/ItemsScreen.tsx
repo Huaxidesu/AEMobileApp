@@ -15,7 +15,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useConfig } from '../config';
-import { ItemStackResp, CraftingCPUInfo, authFailText, openStream, formatItemCount, parseFrame, itemKey } from '../api';
+import { ItemStackResp, CraftingCPUInfo, authFailText, openStream, formatItemCount, parseFrame, request, itemKey } from '../api';
 import type { Stream } from '../net/conn';
 import { ItemAccumulator, CpuAccumulator, frameError } from '../frames';
 import { groupHomeItems, runningInfoOf, runningKeysOf, type HomeSection } from '../homegroups';
@@ -221,10 +221,33 @@ export default function ItemsScreen({ navigation }: any) {
     const { dimid, x, y, z } = config.mainnet;
     cpuAccRef.current = new CpuAccumulator();
     const es = openStream(config, 'cpus', { x, y, z, dimid });
+    let hydrating = false;
+    /** 旧服务端增量帧不带 NBT：用 cpusOnce 回填当前 CPU 任务的 NBT（分组视图按精确键匹配流体等） */
+    async function pump() {
+      const acc = cpuAccRef.current;
+      if (hydrating || !acc.hasHydration()) return;
+      hydrating = true;
+      const ids = acc.takeHydration();
+      try {
+        const resp = await request<CraftingCPUInfo[]>(config, 'cpusOnce', { ...config.mainnet });
+        if (resp.succeed && Array.isArray(resp.body)) {
+          acc.markHydration(ids);
+          if (acc.hydrate(resp.body) && alive) setCpus(acc.list());
+        } else {
+          acc.markHydration(ids);
+        }
+      } catch {
+        acc.markHydration(ids);
+      } finally {
+        hydrating = false;
+      }
+    }
     es.addEventListener('message', (ev: any) => {
       const frame = parseFrame(ev.data);
       if (!frame || frameError(frame)) return;
-      if (cpuAccRef.current.apply(frame) === 'heartbeat') return;
+      const kind = cpuAccRef.current.apply(frame);
+      if (cpuAccRef.current.hasHydration() && !hydrating) void pump();
+      if (kind === 'heartbeat') return;
       setCpus(cpuAccRef.current.list());
     });
     return () => {

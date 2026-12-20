@@ -131,13 +131,13 @@ fluids.forEach((f, i) => {
 });
 
 const cpus = [
-  { idx: 0, cpuName: "装配主环", storage: 16 * 1024 * 1024, parallelism: 1024, item: null, remainingCount: 0, meta: 0, nbt: null },
-  { idx: 1, cpuName: "并行阵线A", storage: 4 * 1024 * 1024, parallelism: 256, item: null, remainingCount: 0, meta: 0, nbt: null },
-  { idx: 2, cpuName: "并行阵线B", storage: 4 * 1024 * 1024, parallelism: 256, item: null, remainingCount: 0, meta: 0, nbt: null },
+  { idx: 0, cpuName: "装配主环", storage: 16 * 1024 * 1024, parallelism: 1024, item: null, remainingCount: 0, startCount: 0, meta: 0, nbt: null },
+  { idx: 1, cpuName: "并行阵线A", storage: 4 * 1024 * 1024, parallelism: 256, item: null, remainingCount: 0, startCount: 0, meta: 0, nbt: null },
+  { idx: 2, cpuName: "并行阵线B", storage: 4 * 1024 * 1024, parallelism: 256, item: null, remainingCount: 0, startCount: 0, meta: 0, nbt: null },
   // 3 号默认在跑同一件东西，用来联调「合并进忙碌 CPU」（AE2 mergeJob）这条路径
-  { idx: 3, cpuName: "大工程专用", storage: 64 * 1024 * 1024, parallelism: 4096, item: "harvestcraft:timtamItem", remainingCount: 500000, meta: 0, nbt: null },
-  { idx: 4, cpuName: "小型合成", storage: 1 * 1024 * 1024, parallelism: 64, item: null, remainingCount: 0, meta: 0, nbt: null },
-  { idx: 5, cpuName: "备用", storage: 2 * 1024 * 1024, parallelism: 128, item: null, remainingCount: 0, meta: 0, nbt: null },
+  { idx: 3, cpuName: "大工程专用", storage: 64 * 1024 * 1024, parallelism: 4096, item: "harvestcraft:timtamItem", remainingCount: 500000, startCount: 500000, meta: 0, nbt: null },
+  { idx: 4, cpuName: "小型合成", storage: 1 * 1024 * 1024, parallelism: 64, item: null, remainingCount: 0, startCount: 0, meta: 0, nbt: null },
+  { idx: 5, cpuName: "备用", storage: 2 * 1024 * 1024, parallelism: 128, item: null, remainingCount: 0, startCount: 0, meta: 0, nbt: null },
 ];
 
 function makePlan(count) {
@@ -175,12 +175,14 @@ const runningJobs = new Map();
     cpu.item = "harvestcraft:timtamItem";
     cpu.meta = 0;
     cpu.remainingCount = 500000;
+    cpu.startCount = 500000;
     setTimeout(() => { cpu.remainingCount = 0; }, 15000);
     setTimeout(() => { cpu.item = null; cpu.meta = 0; }, 20000);
   } else {
     cpu.item = job[0].name;
     cpu.meta = job[0].meta;
     cpu.remainingCount = job.reduce((s, t) => s + t.numberRemainingToCraft, 0);
+    cpu.startCount = cpu.remainingCount;
   }
 });
 
@@ -255,19 +257,27 @@ function itemsFrame(st) {
 }
 
 function cpusFrame(st) {
-  const sig = (c) => `${c.remainingCount}|${c.item}|${c.meta}`;
+  // 与 mod 3.7.10 的 FrameBuilder.cpuSignature 一致：含开始总量与身份 NBT
+  const sig = (c) => `${c.remainingCount}|${c.item}|${c.meta}|${c.startCount}|${c.nbt ?? ""}`;
   const current = new Map(cpus.map((c) => [c.idx, sig(c)]));
   const frame = {};
   if (!st.fullSent) {
     frame.t = "f";
     frame.sid = st.sid;
     frame.seq = ++st.seq;
-    frame.d = cpus.map((c) => [c.idx, c.cpuName, c.storage, c.parallelism, c.item, c.meta, c.remainingCount]);
+    const n = {};
+    frame.d = cpus.map((c, i) => {
+      if (c.nbt != null) n[String(i)] = c.nbt;
+      return [c.idx, c.cpuName, c.storage, c.parallelism, c.item, c.meta, c.remainingCount, c.startCount];
+    });
+    if (Object.keys(n).length) frame.n = n;
     st.fullSent = true;
   } else {
     const c = [];
     for (const cpu of cpus) {
-      if (st.cpus.get(cpu.idx) !== sig(cpu)) c.push([cpu.idx, cpu.remainingCount, cpu.item, cpu.meta]);
+      if (st.cpus.get(cpu.idx) !== sig(cpu)) {
+        c.push([cpu.idx, cpu.remainingCount, cpu.item, cpu.meta, cpu.startCount, cpu.nbt ?? null]);
+      }
     }
     const x = [...st.cpus.keys()].filter((idx) => !current.has(idx));
     if (!c.length && !x.length) {
@@ -286,8 +296,9 @@ function cpusFrame(st) {
 }
 
 function tasksFrame(st, job) {
+  const keyOf = (t) => `${t.name}|${t.meta}${t.nbt ? "|" + t.nbt : ""}`;
   const current = new Map(
-    job.map((t) => [`${t.name}|${t.meta}`, { numberSent: t.numberSent, numberRemainingToCraft: t.numberRemainingToCraft }]),
+    job.map((t) => [keyOf(t), { numberSent: t.numberSent, numberRemainingToCraft: t.numberRemainingToCraft }]),
   );
   const frame = {};
   if (!st.fullSent) {
@@ -295,17 +306,18 @@ function tasksFrame(st, job) {
     frame.sid = st.sid;
     frame.seq = ++st.seq;
     frame.d = job.map((t) => [t.name, t.meta, t.numberPresent, t.numberSent, t.numberRemainingToCraft, t.crafting, t.missing]);
+    const n = {};
+    job.forEach((t, i) => { if (t.nbt) n[String(i)] = t.nbt; });
+    if (Object.keys(n).length) frame.n = n;
     st.fullSent = true;
   } else {
     const c = [];
     for (const t of job) {
-      const prev = st.tasks.get(`${t.name}|${t.meta}`);
+      const prev = st.tasks.get(keyOf(t));
       if (!prev || prev.numberSent !== t.numberSent || prev.numberRemainingToCraft !== t.numberRemainingToCraft)
-        c.push([t.name, t.meta, t.numberSent, t.numberRemainingToCraft]);
+        c.push([t.name, t.meta, t.numberSent, t.numberRemainingToCraft, t.nbt ?? null]);
     }
-    const x = [...st.tasks.keys()]
-      .filter((k) => !current.has(k))
-      .map((k) => [k.slice(0, k.lastIndexOf("|")), Number(k.slice(k.lastIndexOf("|") + 1))]);
+    const x = [...st.tasks.keys()].filter((k) => !current.has(k));
     if (!c.length && !x.length) {
       frame.t = "k";
       frame.seq = ++st.seq;
@@ -347,6 +359,7 @@ function advanceJobs() {
       if (cpu) {
         cpu.item = null;
         cpu.remainingCount = 0;
+        cpu.startCount = 0;
       }
     }
   }
@@ -448,6 +461,7 @@ function createConn(socket) {
         if (cpu) {
           cpu.item = null;
           cpu.remainingCount = 0;
+          cpu.startCount = 0;
         }
         return res(id, true, "Success", null, false);
       }
@@ -460,12 +474,14 @@ function createConn(socket) {
           const sameType = cpu.item === p.item && Number(cpu.meta || 0) === Number(p.meta || 0);
           if (!sameType) return res(id, false, null, "所选 CPU 不可用或正忙", false);
           cpu.remainingCount += Number(p.count || 0);
+          cpu.startCount += Number(p.count || 0);
           if (DEBUG) console.log("[mock] 合并进 CPU", cpuId, "剩余", cpu.remainingCount);
           return res(id, true, "Success", null, false);
         }
         cpu.item = p.item;
         cpu.meta = Number(p.meta || 0);
         cpu.remainingCount = Number(p.count || 100);
+        cpu.startCount = cpu.remainingCount;
         runningJobs.set(cpuId, makePlan(cpu.remainingCount).plan.map((t) => ({ ...t, numberSent: 0 })));
         return res(id, true, "Success", null, false);
       }

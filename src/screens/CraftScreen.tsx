@@ -9,6 +9,7 @@ import { useConfig } from '../config';
 import { CraftingCPUInfo, CraftTaskItem, formatItemCount, openStream, parseFrame, request } from '../api';
 import type { Stream } from '../net/conn';
 import { CpuAccumulator, TaskAccumulator, frameError } from '../frames';
+import { cpuProgress } from '../cpulogic';
 import { resolveItem } from '../db';
 import { formatAgo, readCache, scopeKey, writeCache } from '../cache';
 import { themedStyles, useTheme, radius, spacing, card } from '../theme';
@@ -45,6 +46,38 @@ export default function CraftScreen() {
   }, [cacheKey]);
 
   const accRef = useRef(new CpuAccumulator());
+  /** 旧服务端回填 NBT 时同一时刻只允许一个请求在途 */
+  const hydratingRef = useRef(false);
+
+  /**
+   * 旧服务端（≤3.7.9）的 cpus 增量帧不带 NBT，用一次 cpusOnce 完整快照回填当前任务。
+   * 只合并 item/meta 仍一致的记录，剩余量始终以流里的增量帧为准。
+   */
+  async function pumpHydration() {
+    const acc = accRef.current;
+    if (hydratingRef.current || !config.mainnet || !acc.hasHydration()) return;
+    hydratingRef.current = true;
+    const ids = acc.takeHydration();
+    try {
+      const resp = await request<CraftingCPUInfo[]>(config, 'cpusOnce', { ...config.mainnet });
+      if (resp.succeed && Array.isArray(resp.body)) {
+        acc.markHydration(ids);
+        if (accRef.current === acc && acc.hydrate(resp.body) && esRef.current) {
+          const list = acc.list();
+          setCpus(list);
+          setConnected(true);
+          writeCache(cacheKey, list, 20000);
+        }
+      } else {
+        acc.markHydration(ids);
+      }
+    } catch {
+      // 失败时保留待回填标记，下一帧（含心跳）到达时再试
+      acc.markHydration(ids);
+    } finally {
+      hydratingRef.current = false;
+    }
+  }
 
   const connect = useCallback(() => {
     esRef.current?.close();
@@ -63,20 +96,22 @@ export default function CraftScreen() {
         setConnected(false);
         return;
       }
-      if (accRef.current.apply(frame) === 'heartbeat') {
-        setConnected(true);
-        return;
-      }
+      const kind = accRef.current.apply(frame);
+      setConnected(true);
+      // 旧服务端增量帧缺少 NBT：立即回填；失败则等下一帧再试
+      if (accRef.current.hasHydration() && !hydratingRef.current) void pumpHydration();
+      if (kind === 'heartbeat') return;
       const list = accRef.current.list();
       liveRef.current = true;
       setCpus(list);
       setCachedAt(null);
-      setConnected(true);
       // 5s 一帧，限 20s 一次写盘
       writeCache(cacheKey, list, 20000);
     });
     // 断线重连由 net/conn.ts 统一处理（重连后自动续订）
     es.addEventListener('error', () => setConnected(false));
+    // pumpHydration 只读取 config/cacheKey 与稳定 setter，随本回调一并更新
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [config, cacheKey]);
 
   // 只在本页可见时连：SSE 每 5s 推一次 CPU 列表，切走就断
@@ -118,6 +153,7 @@ export default function CraftScreen() {
         ListEmptyComponent={!connected ? <CenterLoading text="正在获取 CPU 状态…" /> : <EmptyState icon="hardware-chip-outline" title="没有合成 CPU" subtitle="检查主网设置，或在 ME 网络里加装合成 CPU" />}
         renderItem={({ item: cpu }) => {
           const busy = cpu.item != null;
+          const progress = cpuProgress(cpu);
           const resolved = busy ? resolveItem(db, { name: cpu.item!, meta: cpu.meta, nbt: cpu.nbt ?? undefined }) : null;
           return (
             <TouchableOpacity
@@ -145,9 +181,9 @@ export default function CraftScreen() {
                 </View>
                 {busy ? <Chip label="运行中" tone="accent" icon="pulse" /> : <Chip label="空闲" tone="neutral" />}
               </View>
-              {busy ? (
+              {busy && progress != null ? (
                 <View style={{ marginTop: spacing.m }}>
-                  <ProgressBar ratio={0.5} tone={colors.accent2} />
+                  <ProgressBar ratio={progress} tone={colors.accent2} />
                 </View>
               ) : null}
             </TouchableOpacity>
@@ -195,6 +231,43 @@ function CraftDetailModal({ cpu, onClose }: { cpu: CraftingCPUInfo; onClose: () 
     if (!config.mainnet) return;
     const { dimid, x, y, z } = config.mainnet;
     const taskAcc = new TaskAccumulator();
+    let disposed = false;
+    let refreshing = false;
+    let pendingRefresh = false;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    /** 旧服务端（≤3.7.9）的 details 增量帧不带 NBT，用 detailsOnce 整表替换，避免幽灵重复行 */
+    const refreshDetails = () => {
+      if (disposed) return;
+      pendingRefresh = true;
+      if (refreshing) return;
+      refreshing = true;
+      pendingRefresh = false;
+      request<CraftTaskItem[]>(config, 'detailsOnce', { ...config.mainnet!, cpuid: cpu.idx })
+        .then((resp) => {
+          if (disposed) return;
+          if (!resp.succeed || !Array.isArray(resp.body)) {
+            pendingRefresh = true;
+            return;
+          }
+          taskAcc.seed(resp.body);
+          const list = taskAcc.list();
+          setTasks(list);
+          setDead(false);
+          writeCache(cacheKey, list, 20000);
+        })
+        .catch(() => {
+          if (!disposed) pendingRefresh = true;
+        })
+        .finally(() => {
+          refreshing = false;
+          if (!disposed && pendingRefresh && !retryTimer) {
+            retryTimer = setTimeout(() => {
+              retryTimer = null;
+              refreshDetails();
+            }, 1500);
+          }
+        });
+    };
     const es: Stream = openStream(config, 'details', {
       x, y, z, dimid,
       cpuid: cpu.idx,
@@ -208,7 +281,15 @@ function CraftDetailModal({ cpu, onClose }: { cpu: CraftingCPUInfo; onClose: () 
         es.close();
         return;
       }
-      if (taskAcc.apply(frame) === 'heartbeat') {
+      const kind = taskAcc.apply(frame);
+      const needRefresh = taskAcc.takeRefreshNeeded();
+      if (needRefresh) refreshDetails();
+      if (kind === 'heartbeat') {
+        setDead(false);
+        return;
+      }
+      // 旧格式增量帧不就地改表，等 detailsOnce 的整表结果
+      if (needRefresh) {
         setDead(false);
         return;
       }
@@ -219,7 +300,11 @@ function CraftDetailModal({ cpu, onClose }: { cpu: CraftingCPUInfo; onClose: () 
       writeCache(cacheKey, list, 20000);
     });
     es.addEventListener('error', () => setDead(true));
-    return () => es.close();
+    return () => {
+      disposed = true;
+      if (retryTimer) clearTimeout(retryTimer);
+      es.close();
+    };
   }, [cpu.idx, cacheKey]);
 
   const sent = useMemo(() => (tasks ?? []).reduce((s, t) => s + t.numberSent, 0), [tasks]);

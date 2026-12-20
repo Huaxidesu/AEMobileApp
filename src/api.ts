@@ -154,6 +154,8 @@ export interface CraftingCPUInfo {
   remainingCount: number;
   meta: number;
   nbt?: string | null;
+  /** 本次任务开始时的总数量；旧服务端没有该字段，此时无法计算进度 */
+  startCount?: number | null;
 }
 
 export interface CraftTaskItem {
