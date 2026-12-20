@@ -24,8 +24,8 @@ export const GRID_LIMITS = {
   rows: { min: 2, max: 12 },
 };
 
-/** 名称标签区高度：两行小字（10 号字、13 行高）加少量上下留白。物品页与布局预览共用。 */
-export const GRID_NAME_HEIGHT = 30;
+/** 名称标签区高度：与图标卡间距 4，加两行 11 号字（14 行高）。物品页与布局预览共用。 */
+export const GRID_NAME_HEIGHT = 32;
 
 export const DEFAULT_GRID: GridPrefs = {
   columns: 4,

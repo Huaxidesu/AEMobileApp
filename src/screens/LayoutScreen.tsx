@@ -268,10 +268,11 @@ const styles = themedStyles((colors) => ({
   previewPagerText: { color: colors.textFaint, fontSize: 10 },
   previewName: {
     color: colors.textFaint,
-    fontSize: 9,
-    lineHeight: 12,
-    height: GRID_NAME_HEIGHT - 2,
-    marginTop: 2,
+    fontSize: 10,
+    lineHeight: 13,
+    height: GRID_NAME_HEIGHT - 5,
+    marginTop: 4,
+    includeFontPadding: false,
     textAlign: 'center',
   },
   card: {

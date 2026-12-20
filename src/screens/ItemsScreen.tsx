@@ -411,7 +411,7 @@ export default function ItemsScreen({ navigation }: any) {
           })
         }
       >
-        <View style={{ width: tileSize, height: tileSize, alignItems: 'center', justifyContent: 'center' }}>
+        <View style={[tileStyles.iconBox, { width: tileSize, height: tileSize }]}>
           {/* 图标在这里才第一次被读到 —— 一屏只有二三十个格子，其余条目从不查库 */}
           <ItemIcon
             uri={item.res.icon}
@@ -930,22 +930,29 @@ const styles = themedStyles((colors) => ({
 }));
 
 const tileStyles = themedStyles((colors) => ({
+  /** 外层只负责触摸区与纵向排列；可见卡片仅包住正方形图标区，名称放在卡片外下方 */
   tile: {
+    alignItems: 'center',
+    justifyContent: 'flex-start',
+  },
+  iconBox: {
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: radius.m,
     alignItems: 'center',
-    justifyContent: 'flex-start',
+    justifyContent: 'center',
   },
   name: {
     color: colors.textDim,
-    fontSize: 10,
-    lineHeight: 13,
-    height: GRID_NAME_HEIGHT - 2,
-    marginTop: 1,
-    paddingHorizontal: 2,
+    fontSize: 11,
+    lineHeight: 14,
+    height: GRID_NAME_HEIGHT - 4,
+    marginTop: 4,
+    paddingHorizontal: 1,
     textAlign: 'center',
+    textAlignVertical: 'center',
+    includeFontPadding: false,
     alignSelf: 'stretch',
   },
   count: {
