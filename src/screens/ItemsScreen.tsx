@@ -30,7 +30,7 @@ import {
 import { runCooperative } from '../cooperative';
 import { useAppActive } from '../useAppActive';
 import { shouldReconnectOnVisible } from '../resumePolicy';
-import { filterItemRows } from '../itemfilter';
+import { filterItemRows, itemKindsForScope } from '../itemfilter';
 import { IconWarmQueue } from '../iconwarm';
 import { formatAgo, readCache, scopeKey, writeCache } from '../cache';
 import { themedStyles, useTheme, spacing, radius } from '../theme';
@@ -109,8 +109,8 @@ export default function ItemsScreen({ navigation }: any) {
   const [keyword, setKeyword] = useState('');
   /** 防抖后的归一化关键词：显示名、注册名、全拼与首字母均可匹配 */
   const [kwApplied, setKwApplied] = useState('');
-  /** 类型筛选：物品/流体/源质各自独立，可多选（默认全开） */
-  const [kinds, setKinds] = useState({ item: true, fluid: true, essentia: true });
+  /** 类型筛选：只在「全部」模式可选；默认「可合成」仅物品，不含流体与源质 */
+  const [kinds, setKinds] = useState(itemKindsForScope(false));
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   /** 当前页（0 起）；过滤/排序/每页容量一变就回到第一页 */
@@ -493,8 +493,8 @@ export default function ItemsScreen({ navigation }: any) {
       const label = known !== undefined ? known ?? r.res.name : needName && !namesSettledNow ? '' : r.res.name;
       return r.label === label ? r : { ...r, label };
     });
-    // 类型与可合成都是纯本地筛选：三类库存统一按 craftable 标记处理，准备阶段也立即生效。
-    // 这样切换筛选不改变 raw/base，不重建解析实例；列表重建时 ResolvedItem 也会从图标缓存同步恢复。
+    // 可合成模式只保留可合成物品（排除流体与源质）；全部模式按类型开关显示三类库存。
+    // 两种范围都是纯本地筛选，准备阶段也立即生效，不改变 raw/base。
     let list = filterItemRows(withLabels, kinds, showAll);
     if (!readyNow) {
       // 搜索必须等待完整集合并给出确定结果，不能把中间状态当成「没有匹配」。
@@ -771,51 +771,70 @@ export default function ItemsScreen({ navigation }: any) {
         ) : null}
       </View>
 
-      {/* 类型行：物品 / 流体 / 源质 各自独立开关（和下面的「可合成」并列，互不冲突） */}
-      <View style={styles.filterRow}>
-        {(
-          [
-            ['item', 'cube', '物品'],
-            ['fluid', 'water', '流体'],
-            ['essentia', 'flask', '源质'],
-          ] as const
-        ).map(([key, icon, label]) => {
-          const on = kinds[key];
-          return (
-            <TouchableOpacity
-              key={key}
-              style={[styles.segBtn, on && styles.segBtnActive]}
-              onPress={() => setKinds((prev) => ({ ...prev, [key]: !prev[key] }))}
-            >
-              <Ionicons name={icon} size={13} color={on ? colors.accent : colors.textDim} />
-              <Text style={[styles.segText, on && { color: colors.accent }]}>{label}</Text>
-            </TouchableOpacity>
-          );
-        })}
-        <View style={{ flex: 1 }} />
-        <TouchableOpacity
-          style={styles.segBtn}
-          onPress={() => {
-            const all = kinds.item && kinds.fluid && kinds.essentia;
-            // 全开时收窄到「只看物品」，否则回到全选（不能把三个都设成 !all，那样一个都不剩）
-            setKinds(
-              all
-                ? { item: true, fluid: false, essentia: false }
-                : { item: true, fluid: true, essentia: true },
+      {/* 可合成范围只显示物品；类型开关仅在「全部」范围提供，并随范围切换同步重置。 */}
+      {showAll ? (
+        <View style={styles.filterRow}>
+          {(
+            [
+              ['item', 'cube', '物品'],
+              ['fluid', 'water', '流体'],
+              ['essentia', 'flask', '源质'],
+            ] as const
+          ).map(([key, icon, label]) => {
+            const on = kinds[key];
+            return (
+              <TouchableOpacity
+                key={key}
+                style={[styles.segBtn, on && styles.segBtnActive]}
+                onPress={() => setKinds((prev) => ({ ...prev, [key]: !prev[key] }))}
+              >
+                <Ionicons name={icon} size={13} color={on ? colors.accent : colors.textDim} />
+                <Text style={[styles.segText, on && { color: colors.accent }]}>{label}</Text>
+              </TouchableOpacity>
             );
-          }}
-        >
-          <Text style={styles.segText}>{kinds.item && kinds.fluid && kinds.essentia ? '只看物品' : '全选'}</Text>
-        </TouchableOpacity>
-      </View>
+          })}
+          <View style={{ flex: 1 }} />
+          <TouchableOpacity
+            style={styles.segBtn}
+            onPress={() => {
+              const all = kinds.item && kinds.fluid && kinds.essentia;
+              // 全开时收窄到「只看物品」，否则回到全选（不能把三个都设成 !all，那样一个都不剩）
+              setKinds(
+                all
+                  ? { item: true, fluid: false, essentia: false }
+                  : { item: true, fluid: true, essentia: true },
+              );
+            }}
+          >
+            <Text style={styles.segText}>{kinds.item && kinds.fluid && kinds.essentia ? '只看物品' : '全选'}</Text>
+          </TouchableOpacity>
+        </View>
+      ) : (
+        <View style={[styles.filterRow, { paddingHorizontal: 4 }]}>
+          <Ionicons name="hammer" size={13} color={colors.accent} />
+          <Text style={[styles.segText, { color: colors.accent }]}>仅显示可合成物品，不包含流体与源质</Text>
+        </View>
+      )}
 
       {/* 过滤行 */}
       <View style={styles.filterRow}>
-        <TouchableOpacity style={[styles.segBtn, !showAll && styles.segBtnActive]} onPress={() => setShowAll(false)}>
+        <TouchableOpacity
+          style={[styles.segBtn, !showAll && styles.segBtnActive]}
+          onPress={() => {
+            setShowAll(false);
+            setKinds(itemKindsForScope(false));
+          }}
+        >
           <Ionicons name="hammer" size={13} color={!showAll ? colors.accent : colors.textDim} />
           <Text style={[styles.segText, !showAll && { color: colors.accent }]}>可合成</Text>
         </TouchableOpacity>
-        <TouchableOpacity style={[styles.segBtn, showAll && styles.segBtnActive]} onPress={() => setShowAll(true)}>
+        <TouchableOpacity
+          style={[styles.segBtn, showAll && styles.segBtnActive]}
+          onPress={() => {
+            setShowAll(true);
+            setKinds(itemKindsForScope(true));
+          }}
+        >
           <Ionicons name="layers" size={13} color={showAll ? colors.accent : colors.textDim} />
           <Text style={[styles.segText, showAll && { color: colors.accent }]}>全部</Text>
         </TouchableOpacity>

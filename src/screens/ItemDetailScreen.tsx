@@ -14,6 +14,7 @@ import { useQuantityPrefs } from '../quantityprefs';
 import { useCraftPrefs } from '../craftprefs';
 import { liteToWire } from '../craftopts';
 import { buildPlanParams } from '../craftrequest';
+import { canGenerateCraftPlan } from '../craftguard';
 
 /** 轻量合成的说明：正文里太长，改成点标题弹窗查看 */
 const LITE_HELP = [
@@ -32,6 +33,8 @@ export default function ItemDetailScreen({ route, navigation }: any) {
   const { prefs: craftPrefs, setLite } = useCraftPrefs();
   const raw = route.params.item as { item_name?: string; name?: string; meta: number; nbt?: string; count: number; craftable: boolean };
   const itemName = raw.name ?? raw.item_name ?? '';
+  /** 只有服务端明确标记为可合成的条目才开放计划入口；缺失或 false 一律拒绝。 */
+  const canCraft = canGenerateCraftPlan(raw);
   const resolved = useMemo(() => resolveItem(db, { name: itemName, meta: raw.meta, nbt: raw.nbt }), [raw]);
   const isFluid = resolved.isFluid === true;
   const isEssentia = resolved.isEssentia === true;
@@ -71,6 +74,12 @@ export default function ItemDetailScreen({ route, navigation }: any) {
   }
 
   async function generate() {
+    // 不可合成的流体、源质或物品仍可打开详情查看信息，但绝不能进入合成计划流程。
+    // 线上旧版服务端对不可合成目标也可能返回「已拥有」的伪计划，因此必须在客户端先拦截。
+    if (!canCraft) {
+      showToast('该条目当前不可合成，无法生成合成计划', 'bad');
+      return;
+    }
     if (!countValid) {
       showToast('数量写法看不懂，请重新输入（可用的后缀是 k / m / g / t）', 'bad');
       return;
@@ -147,7 +156,7 @@ export default function ItemDetailScreen({ route, navigation }: any) {
           <Text style={{ color: colors.text, fontSize: 20, fontWeight: '700', textAlign: 'center' }}>{resolved.dname ?? resolved.name}</Text>
           <View style={{ flexDirection: 'row', gap: spacing.s, flexWrap: 'wrap', justifyContent: 'center' }}>
             <Chip label={`当前存量 ${formatItemCount(raw.count)}${isFluid ? ' mB' : ''}`} tone="accent" icon="cube-outline" />
-            {raw.craftable ? <Chip label="可合成" tone="ok" icon="hammer" /> : <Chip label="不可合成" tone="neutral" />}
+            {canCraft ? <Chip label="可合成" tone="ok" icon="hammer" /> : <Chip label="不可合成" tone="neutral" />}
             {isFluid ? <Chip label="流体" tone="accent2" icon="water" /> : null}
             {isEssentia ? <Chip label="源质要素" tone="accent2" icon="flask" /> : null}
           </View>
@@ -157,7 +166,8 @@ export default function ItemDetailScreen({ route, navigation }: any) {
           </Text>
         </View>
 
-        <View style={{ gap: spacing.s }}>
+        {canCraft ? (
+          <View style={{ gap: spacing.s }}>
           <FieldLabel text={isFluid ? '合成数量（mB）' : isEssentia ? '合成数量（个）' : '合成数量'} />
           <StyledInput
             value={countText}
@@ -208,14 +218,22 @@ export default function ItemDetailScreen({ route, navigation }: any) {
               源质要素走神秘时代的要素样板（比如 Aer = 2 个风之碎片），能不能下单看服务器里有没有对应样板。
             </Text>
           ) : null}
-        </View>
+          </View>
+        ) : (
+          <View style={[card, { gap: spacing.s, padding: spacing.l }]}>
+            <Text style={{ color: colors.text, fontSize: 15, fontWeight: '700' }}>当前不可合成</Text>
+            <Text style={{ color: colors.textDim, fontSize: 13, lineHeight: 20 }}>
+              这个条目没有可用的合成样板，不能生成或提交合成计划。
+            </Text>
+          </View>
+        )}
 
         {calculating ? (
           <View style={[card, { gap: spacing.s, alignItems: 'center', padding: spacing.xl }]}>
             <Text style={{ color: colors.accent, fontSize: 15, fontWeight: '700' }}>正在计算合成计划…</Text>
             <Text style={{ color: colors.textDim, fontSize: 13 }}>已解析 {resolvedCount} 个步骤</Text>
           </View>
-        ) : (
+        ) : canCraft ? (
           <View style={{ flexDirection: 'row', gap: spacing.s }}>
             <View style={{ flex: 1 }}>
               <GhostButton label="返回" icon="chevron-back" onPress={goBack} />
@@ -224,6 +242,8 @@ export default function ItemDetailScreen({ route, navigation }: any) {
               <PrimaryButton label="生成合成计划" icon="arrow-forward" onPress={generate} disabled={resolved.name === ''} />
             </View>
           </View>
+        ) : (
+          <GhostButton label="返回" icon="chevron-back" onPress={goBack} />
         )}
       </ScrollView>
     </View>
