@@ -11,7 +11,7 @@ test('可合成物品允许生成计划，不可合成物品被拒绝', () => {
 test('不可合成的流体、源质即使能打开详情页也不允许生成计划', () => {
   assert.equal(canGenerateCraftPlan({ craftable: false, kind: 'fluid' }), false);
   assert.equal(canGenerateCraftPlan({ craftable: false, kind: 'essentia' }), false);
-  // 服务端标记可合成且有真实样板的流体/源质在「全部」模式仍可从详情页下单。
+  // 服务端标记可合成且有真实样板的流体/源质，在「可合成」与「全部」视图都允许从详情页下单。
   assert.equal(canGenerateCraftPlan({ craftable: true, kind: 'fluid' }), true);
   assert.equal(canGenerateCraftPlan({ craftable: true, kind: 'essentia' }), true);
 });
