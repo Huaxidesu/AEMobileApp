@@ -30,6 +30,8 @@ import {
 import { runCooperative } from '../cooperative';
 import { useAppActive } from '../useAppActive';
 import { shouldReconnectOnVisible } from '../resumePolicy';
+import { filterItemRows } from '../itemfilter';
+import { IconWarmQueue } from '../iconwarm';
 import { formatAgo, readCache, scopeKey, writeCache } from '../cache';
 import { themedStyles, useTheme, spacing, radius } from '../theme';
 import { useGrid } from '../gridprefs';
@@ -128,8 +130,8 @@ export default function ItemsScreen({ navigation }: any) {
   /** 已经收到过实时帧：迟到的缓存读取不能覆盖它 */
   const liveRef = useRef(false);
 
-  // 物品列表是最大的一份服务端数据（几千条），按「主网 + 过滤条件」分别落盘
-  const cacheKey = `items:${scopeKey(config)}:${showAll ? 'all' : 'craftable'}`;
+  // 一次订阅、解析完整库存，按主网落盘一份；「可合成」与类型都是本地筛选，点击不再重连/重解析。
+  const cacheKey = `items:${scopeKey(config)}:all`;
 
   // 先读缓存：冷启动/离线时立刻有内容，联网后由 SSE 覆盖
   useEffect(() => {
@@ -151,7 +153,8 @@ export default function ItemsScreen({ navigation }: any) {
     };
   }, [cacheKey]);
 
-  const connKey = String(showAll);
+  // 连接状态必须跟随主网范围：只切换可合成/类型不会变化，切换服务器必须丢掉旧增量会话。
+  const connKey = cacheKey;
   const accRef = useRef(new ItemAccumulator());
   const connKeyRef = useRef('');
 
@@ -168,7 +171,8 @@ export default function ItemsScreen({ navigation }: any) {
     const { dimid, x, y, z } = config.mainnet;
     const es: Stream = openStream(config, 'items', {
       x, y, z, dimid,
-      craftableOnly: !showAll,
+      // 取完整库存，由客户端按每行的 craftable 标记筛选；服务端的 craftableOnly 未过滤流体/源质。
+      craftableOnly: false,
       // 断线重连带上次的 sid：服务端能接着发增量，省掉一次全量
       sid: accRef.current.sid || undefined,
     });
@@ -212,7 +216,7 @@ export default function ItemsScreen({ navigation }: any) {
       // 地址是通的，玩家该做的是换密码而不是查网络
       setError(ev?.xhrStatus === 401 || ev?.code ? authFailText(ev?.code) : '无法连接服务器');
     });
-  }, [config, showAll, cacheKey, connKey]);
+  }, [config, cacheKey, connKey]);
 
   // 只在页面可见时保持连接：SSE 每 600s 推一帧（首帧全量、之后增量），切走就断
   // 4 分钟内从其他页面切回且数据键没变就不重连，直接用内存里的那份；
@@ -489,22 +493,17 @@ export default function ItemsScreen({ navigation }: any) {
       const label = known !== undefined ? known ?? r.res.name : needName && !namesSettledNow ? '' : r.res.name;
       return r.label === label ? r : { ...r, label };
     });
+    // 类型与可合成都是纯本地筛选：三类库存统一按 craftable 标记处理，准备阶段也立即生效。
+    // 这样切换筛选不改变 raw/base，不重建解析实例；列表重建时 ResolvedItem 也会从图标缓存同步恢复。
+    let list = filterItemRows(withLabels, kinds, showAll);
     if (!readyNow) {
       // 搜索必须等待完整集合并给出确定结果，不能把中间状态当成「没有匹配」。
-      return kwApplied ? [] : withLabels;
-    }
-
-    let list = withLabels;
-    // 类型筛选：三类互不影响，可以只留其中一两种
-    if (!kinds.item || !kinds.fluid || !kinds.essentia) {
-      list = list.filter((r) => (r.res.isFluid ? kinds.fluid : r.res.isEssentia ? kinds.essentia : kinds.item));
+      return kwApplied ? [] : list;
     }
     // 显示名 / 注册名 / 全拼 / 拼音首字母过滤（索引已预热，是纯内存读）
     if (kwApplied) {
       list = list.filter((r) => matchesPreparedItemSearch(r.label || r.res.name, r.res.name, kwApplied) === true);
     }
-    // 原地排序会改到 withLabels，没过滤时必须先拷一份
-    if (list === withLabels) list = withLabels.slice();
     const dir = sortAsc ? 1 : -1;
     list.sort((a, b) => {
       let r = 0;
@@ -518,7 +517,7 @@ export default function ItemsScreen({ navigation }: any) {
       perfLog('items.filterSort', `${list.length}/${base.length} 条 · 合计 ${ms}ms`);
     }
     return list;
-  }, [base, baseDone, namesVersion, namesState.status, pinyinState.status, kwApplied, kinds, sortKey, sortAsc, needName]);
+  }, [base, baseDone, namesVersion, namesState.status, pinyinState.status, kwApplied, kinds, showAll, sortKey, sortAsc, needName]);
 
   const namesSettled = namesState.status === 'ready' || namesState.status === 'failed';
   const preparing = !baseDone || (needName && !namesSettled) || (!!kwApplied && pinyinState.status !== 'ready');
@@ -541,22 +540,23 @@ export default function ItemsScreen({ navigation }: any) {
 
   /** 图标异步预热：首屏几行与当前可见格子才提交查询，不阻塞渲染帧。 */
   const [iconVersion, setIconVersion] = useState(0);
-  const iconQueuedRef = useRef<Set<string>>(new Set());
+  // 按 ResolvedItem 实例去重：列表重建得到新实例时，旧实例的在途预热不能挡住它。
+  const iconQueueRef = useRef(new IconWarmQueue<ResolvedItem>());
   const warmIcons = useCallback((targets: Row[]) => {
-    const pending = targets.filter((r) => r.res.peekIcon() === undefined && !iconQueuedRef.current.has(r.key));
+    const candidates = targets.map((r) => r.res).filter((res) => res.peekIcon() === undefined);
+    const pending = iconQueueRef.current.take(candidates);
     if (pending.length === 0) return;
-    for (const r of pending) iconQueuedRef.current.add(r.key);
     void (async () => {
       const BATCH = 24;
       for (let i = 0; i < pending.length; i += BATCH) {
         const batch = pending.slice(i, i + BATCH);
         try {
           // 一批图标一次查询取回；失败时保留占位，等下次可见再重试。
-          await warmIconBatch(db, batch.map((r) => r.res));
+          await warmIconBatch(db, batch);
         } catch {
           // 图标库缺失或临时查询失败不影响名称、数量等其它内容显示。
         }
-        for (const r of batch) iconQueuedRef.current.delete(r.key);
+        iconQueueRef.current.release(batch);
         // 一批查完只通知一次，让正在显示的格子读取已就绪图标。
         setIconVersion((v) => v + 1);
       }

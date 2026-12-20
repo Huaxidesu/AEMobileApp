@@ -13,64 +13,13 @@
 // 列表页请把解析结果整体持有（见 ItemsScreen 的 Row），不要逐字段拷贝。
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { readRename } from './itementity';
+import { ByteLru, cachedFluidIcon, cachedItemIcon } from './iconcache';
 var NBT = require('parsenbt-js');
 
 /** 名字缓存条数上限：每条只有一个字符串，9 万条约 3MB，够覆盖多个服务器的物品表 */
 const NAME_CACHE_MAX = 90000;
 /** 图标缓存字节上限（JS 字符串按 UTF-16 计，1 字符 = 2 字节） */
 const ICON_CACHE_BYTES = 12 * 1024 * 1024;
-
-/**
- * 按字节计容的 LRU。
- *
- * 以前 itemCache 是「超过 800 条就 clear()」，一万七千条一次解析会清空二十多次，
- * 等于缓存从来没生效过；这里改成真正的 LRU：超上限就从最久未用的开始淘汰。
- */
-class ByteLru {
-  private map = new Map<string, string>();
-  private bytes = 0;
-  private readonly limit: number;
-
-  constructor(limit: number) {
-    this.limit = limit;
-  }
-
-  /** 命中返回值；没查过返回 undefined（空串表示「查过，但没有图标」） */
-  get(key: string): string | undefined {
-    const v = this.map.get(key);
-    if (v === undefined) return undefined;
-    // Map 保持插入顺序：删除后重新写入 = 移到队尾（最近使用）
-    this.map.delete(key);
-    this.map.set(key, v);
-    return v;
-  }
-
-  set(key: string, value: string): void {
-    const old = this.map.get(key);
-    if (old !== undefined) {
-      this.bytes -= old.length * 2;
-      this.map.delete(key);
-    }
-    this.map.set(key, value);
-    this.bytes += value.length * 2;
-    while (this.bytes > this.limit) {
-      const first = this.map.keys().next();
-      if (first.done) break;
-      const victim = this.map.get(first.value);
-      this.map.delete(first.value);
-      if (victim) this.bytes -= victim.length * 2;
-    }
-  }
-
-  clear(): void {
-    this.map.clear();
-    this.bytes = 0;
-  }
-
-  get size(): number {
-    return this.map.size;
-  }
-}
 
 export interface FluidRef {
   fluid: string;
@@ -484,6 +433,22 @@ export class ResolvedItem {
       this.ic = init.icon;
       this.tint = init.tint ?? null;
       this.icDone = true;
+    } else if (this.iconKind === 1) {
+      // 列表筛选、重连和定时刷新都会重建解析实例；已加载的图标同步恢复，首帧不再先画占位。
+      const cached = cachedItemIcon(itemIconLru, this.iconKey, this.meta);
+      if (cached) {
+        this.ic = cached.icon;
+        this.tint = cached.tint;
+        this.icDone = true;
+      }
+    } else if (this.iconKind === 2) {
+      const tintClient = this.tintColor != null ? hexColor(this.tintColor) : null;
+      const cached = cachedFluidIcon(fluidIconLru, this.iconKey, tintClient);
+      if (cached) {
+        this.ic = cached.icon;
+        this.tint = cached.tint;
+        this.icDone = true;
+      }
     }
   }
 
