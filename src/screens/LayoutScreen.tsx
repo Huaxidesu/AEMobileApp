@@ -1,11 +1,15 @@
-// 界面布局：每行几列、每页几行、浏览方式（无限下滑 / 翻页）。
+// 界面布局：每行几列、每页几行、浏览方式（无限下滑 / 翻页）与物品名称显示。
 // 物品页的网格与分页直接读这里，改完立刻生效。
 import React from 'react';
-import { ScrollView, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View } from 'react-native';
+import { ScrollView, StyleSheet, Switch, Text, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { themedStyles, useTheme, spacing, radius } from '../theme';
 import { GRID_LIMITS, useGrid } from '../gridprefs';
+import { GRID_NAME_HEIGHT } from '../gridlogic';
 import { GhostButton, Segmented } from '../components';
+
+/** 预览里的示例物品名，按格子顺序循环取用 */
+const PREVIEW_NAMES = ['钢锭', '水', '源质', '钻石'];
 
 /** 一行「- 4 +」的步进器 */
 function Stepper({
@@ -55,11 +59,11 @@ function Stepper({
 
 export default function LayoutScreen() {
   const { colors } = useTheme();
-  const { prefs, pageSize, setColumns, setRows, setMode, reset } = useGrid();
+  const { prefs, pageSize, setColumns, setRows, setMode, setShowNames, reset } = useGrid();
   const win = useWindowDimensions();
   const paged = prefs.mode === 'page';
 
-  // 预览用和物品页一样的算法：格子等分宽度，保持正方形
+  // 预览用和物品页一样的算法：格子等分宽度，图标区保持正方形
   const previewW = win.width - spacing.l * 2 - spacing.m * 2;
   const gap = 6;
   const tileW = Math.max(16, (previewW - gap * (prefs.columns - 1)) / prefs.columns);
@@ -86,24 +90,30 @@ export default function LayoutScreen() {
               {Array.from({ length: previewRows }).map((_, r) => (
                 <View key={r} style={{ flexDirection: 'row', gap }}>
                   {Array.from({ length: prefs.columns }).map((__, c) => (
-                    <View
-                      key={c}
-                      style={{
-                        width: tileW,
-                        height: tileW,
-                        borderRadius: Math.max(4, radius.m * (tileW / 90)),
-                        backgroundColor: colors.surface,
-                        borderWidth: 1,
-                        borderColor: colors.border,
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                      }}
-                    >
-                      <Ionicons
-                        name={c % 4 === 0 ? 'cube' : c % 4 === 1 ? 'water' : c % 4 === 2 ? 'flask' : 'diamond'}
-                        size={iconSize}
-                        color={colors.textFaint}
-                      />
+                    <View key={c} style={{ width: tileW, alignItems: 'center' }}>
+                      <View
+                        style={{
+                          width: tileW,
+                          height: tileW,
+                          borderRadius: Math.max(4, radius.m * (tileW / 90)),
+                          backgroundColor: colors.surface,
+                          borderWidth: 1,
+                          borderColor: colors.border,
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        <Ionicons
+                          name={c % 4 === 0 ? 'cube' : c % 4 === 1 ? 'water' : c % 4 === 2 ? 'flask' : 'diamond'}
+                          size={iconSize}
+                          color={colors.textFaint}
+                        />
+                      </View>
+                      {prefs.showNames ? (
+                        <Text style={styles.previewName} numberOfLines={2}>
+                          {PREVIEW_NAMES[(r * prefs.columns + c) % PREVIEW_NAMES.length]}
+                        </Text>
+                      ) : null}
                     </View>
                   ))}
                 </View>
@@ -125,8 +135,29 @@ export default function LayoutScreen() {
             )}
           </View>
           <Text style={styles.footnote}>
-            预览按真实物品页的比例渲染；分页模式的页码是按 13316 个物品估算的，实际数量看服务器。
+            {`预览按真实物品页的比例渲染（${prefs.showNames ? '含名称标签' : '仅图标'}）；分页模式的页码是按 13316 个物品估算的，实际数量看服务器。`}
           </Text>
+        </View>
+
+        {/* 物品名称 */}
+        <View>
+          <Text style={styles.groupTitle}>物品名称</Text>
+          <View style={styles.card}>
+            <View style={styles.stepRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.stepLabel}>显示物品名称</Text>
+                <Text style={styles.stepHint}>
+                  在每个物品图标下方显示名称（最多两行）；关闭后只显示图标与数量。搜索不受影响，仍支持名称、全拼与拼音首字母。
+                </Text>
+              </View>
+              <Switch
+                value={prefs.showNames}
+                onValueChange={setShowNames}
+                trackColor={{ false: colors.surfaceHigh, true: colors.accent }}
+                thumbColor={prefs.showNames ? colors.bg : colors.textDim}
+              />
+            </View>
+          </View>
         </View>
 
         {/* 浏览方式 */}
@@ -197,7 +228,7 @@ export default function LayoutScreen() {
           </Text>
         </View>
 
-        <GhostButton label="恢复默认（无限下滑 · 4 列 × 6 行）" icon="refresh" onPress={reset} />
+        <GhostButton label="恢复默认（无限下滑 · 4 列 × 6 行 · 显示名称）" icon="refresh" onPress={reset} />
       </ScrollView>
     </View>
   );
@@ -235,6 +266,14 @@ const styles = themedStyles((colors) => ({
     borderTopColor: colors.border,
   },
   previewPagerText: { color: colors.textFaint, fontSize: 10 },
+  previewName: {
+    color: colors.textFaint,
+    fontSize: 9,
+    lineHeight: 12,
+    height: GRID_NAME_HEIGHT - 2,
+    marginTop: 2,
+    textAlign: 'center',
+  },
   card: {
     backgroundColor: colors.surface,
     borderRadius: radius.l,

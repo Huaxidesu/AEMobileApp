@@ -20,9 +20,11 @@ import type { Stream } from '../net/conn';
 import { ItemAccumulator, CpuAccumulator, frameError } from '../frames';
 import { groupHomeItems, runningInfoOf, runningKeysOf, type HomeSection } from '../homegroups';
 import { prefetchNames, resolveItem, ResolvedItem } from '../db';
+import { matchesItemSearch, normalizeSearchQuery } from '../itemsearch';
 import { formatAgo, readCache, scopeKey, writeCache } from '../cache';
 import { themedStyles, useTheme, spacing, radius } from '../theme';
 import { useGrid } from '../gridprefs';
+import { GRID_NAME_HEIGHT } from '../gridlogic';
 import { Chip, EmptyState, StatusDot, CenterLoading, ItemIcon } from '../components';
 import { now, perfLog } from '../perf';
 
@@ -82,7 +84,7 @@ export default function ItemsScreen({ navigation }: any) {
   const [sortAsc, setSortAsc] = useState(false);
   const [sortKey, setSortKey] = useState<SortKey>('count');
   const [keyword, setKeyword] = useState('');
-  /** 防抖后的关键词：直接拿显示名过滤（物品/流体/源质都能搜到，不查库） */
+  /** 防抖后的归一化关键词：显示名、注册名、全拼与首字母均可匹配 */
   const [kwApplied, setKwApplied] = useState('');
   /** 类型筛选：物品/流体/源质各自独立，可多选（默认全开） */
   const [kinds, setKinds] = useState({ item: true, fluid: true, essentia: true });
@@ -258,7 +260,7 @@ export default function ItemsScreen({ navigation }: any) {
 
   // 搜索防抖
   useEffect(() => {
-    const kw = keyword.trim().toLowerCase();
+    const kw = normalizeSearchQuery(keyword);
     if (!kw) {
       setKwApplied('');
       return;
@@ -272,8 +274,8 @@ export default function ItemsScreen({ navigation }: any) {
    *
    * **只依赖 raw**，不碰筛选/排序 —— 以前这两步挤在同一个 useMemo 里，
    * 点一次「按名称排序」就要把一万七千条重新 resolve 一遍。
-   * 显示名和图标都是惰性的（见 db.ts）：默认视图（按数量排序、不搜索）
-   * 一次库都不查，这里只是纯 JS 的对象映射。
+    * 显示名和图标都是惰性的（见 db.ts）：这里只是纯 JS 的对象映射，
+    * 名称是否预取由下一步的筛选条件决定。
    */
   const base = useMemo(() => {
     const t0 = now();
@@ -299,8 +301,9 @@ export default function ItemsScreen({ navigation }: any) {
   /** 第二步：筛选 + 排序。只依赖筛选条件，不重新解析。 */
   const rows: Row[] = useMemo(() => {
     const t0 = now();
-    // 只有「按名称排序」和「搜索」需要显示名：先批量取一次（默认视图完全跳过）
-    const needName = sortKey === 'name' || !!kwApplied;
+    // 显示名称、按名称排序或搜索时才需要显示名：先批量取一次；
+    // 隐藏名称且不搜索/不按名称排序的视图仍完全跳过名称查询。
+    const needName = prefs.showNames || sortKey === 'name' || !!kwApplied;
     let preMs = 0;
     if (needName) {
       const tp = now();
@@ -312,11 +315,11 @@ export default function ItemsScreen({ navigation }: any) {
     if (!kinds.item || !kinds.fluid || !kinds.essentia) {
       list = list.filter((r) => (r.res.isFluid ? kinds.fluid : r.res.isEssentia ? kinds.essentia : kinds.item));
     }
-    // 按「显示名 + 注册名」过滤（显示名此时已在 nameCache 里，是纯内存读）
+    // 显示名 / 注册名 / 全拼 / 拼音首字母过滤（显示名此时已在 nameCache 里，是纯内存读）
     if (kwApplied) {
       list = list.filter((r) => {
         const dn = r.res.dname ?? r.res.name;
-        return dn.toLowerCase().includes(kwApplied) || r.res.name.toLowerCase().includes(kwApplied);
+        return matchesItemSearch(dn, r.res.name, kwApplied);
       });
     }
     // 原地排序会改到 base，没过滤时必须先拷一份
@@ -334,7 +337,7 @@ export default function ItemsScreen({ navigation }: any) {
       perfLog('items.filterSort', `${list.length}/${base.length} 条 · 取名字 ${preMs}ms · 合计 ${ms}ms`);
     }
     return list;
-  }, [base, raw, db, kwApplied, kinds, sortKey, sortAsc]);
+  }, [base, raw, db, kwApplied, kinds, sortKey, sortAsc, prefs.showNames]);
 
   /** 分组视图的数据：段标题 + 每行格子。段内顺序沿用上面的排序结果 */
   const groupEntries: GroupEntry[] = useMemo(() => {
@@ -380,14 +383,17 @@ export default function ItemsScreen({ navigation }: any) {
 
   /** 网格宽度 → 单个格子宽度 → 图标尺寸（列数越多格子越小） */
   const tileW = Math.max(24, (win.width - spacing.m * 2 - spacing.s * (prefs.columns - 1)) / prefs.columns);
-  /** 格子固定成正方形，最后一行不满时不会被 flex 拉宽（不自动缩放） */
+  /** 图标区固定成正方形，最后一行不满时不会被 flex 拉宽（不自动缩放）；名称标签在其下方 */
   const tileSize = Math.floor(tileW);
   const iconSize = Math.round(Math.max(14, Math.min(40, tileSize * 0.52)));
+  /** 显示名称时在图标下方留出两行标签区；隐藏名称后恢复原来的正方形格子 */
+  const showNames = prefs.showNames;
+  const tileHeight = tileSize + (showNames ? GRID_NAME_HEIGHT : 0);
 
   const renderItem = useCallback(
     ({ item }: { item: Row }) => (
       <TouchableOpacity
-        style={[tileStyles.tile, { width: tileSize, height: tileSize }]}
+        style={[tileStyles.tile, { width: tileSize, height: tileHeight }]}
         activeOpacity={0.7}
         onPress={() =>
           navigation.navigate('ItemDetail', {
@@ -405,25 +411,32 @@ export default function ItemsScreen({ navigation }: any) {
           })
         }
       >
-        {/* 图标在这里才第一次被读到 —— 一屏只有二三十个格子，其余条目从不查库 */}
-        <ItemIcon
-          uri={item.res.icon}
-          size={iconSize}
-          fluid={item.res.isFluid}
-          fluidColor={item.res.fluidColor}
-          tint={item.res.aspectTint}
-        />
-        <View style={{ position: 'absolute', right: 6, bottom: 6 }}>
-          <Text style={tileStyles.count}>{formatItemCount(item.count)}</Text>
-        </View>
-        {item.craftable ? (
-          <View style={{ position: 'absolute', right: 4, top: 4 }}>
-            <Ionicons name="hammer" size={11} color={colors.accent} />
+        <View style={{ width: tileSize, height: tileSize, alignItems: 'center', justifyContent: 'center' }}>
+          {/* 图标在这里才第一次被读到 —— 一屏只有二三十个格子，其余条目从不查库 */}
+          <ItemIcon
+            uri={item.res.icon}
+            size={iconSize}
+            fluid={item.res.isFluid}
+            fluidColor={item.res.fluidColor}
+            tint={item.res.aspectTint}
+          />
+          <View style={{ position: 'absolute', right: 6, bottom: 6 }}>
+            <Text style={tileStyles.count}>{formatItemCount(item.count)}</Text>
           </View>
+          {item.craftable ? (
+            <View style={{ position: 'absolute', right: 4, top: 4 }}>
+              <Ionicons name="hammer" size={11} color={colors.accent} />
+            </View>
+          ) : null}
+        </View>
+        {showNames ? (
+          <Text style={tileStyles.name} numberOfLines={2}>
+            {item.res.dname ?? item.res.name}
+          </Text>
         ) : null}
       </TouchableOpacity>
     ),
-    [iconSize, tileSize, navigation, colors.accent],
+    [iconSize, tileSize, tileHeight, showNames, navigation, colors.accent],
   );
 
   const numColumns = prefs.columns;
@@ -442,7 +455,7 @@ export default function ItemsScreen({ navigation }: any) {
   /** 固定行高：无限下滑时 FlatList 靠它准确计算总高度（一键到底/回顶不会差一截）。
    *  注意 FlatList 的 numColumns 会把每行合成一个虚拟项，getItemLayout 拿到的是**行号**，
    *  不要再除以列数（否则总高度只有真实值的 1/列数，scrollToOffset 会被截断）。 */
-  const rowHeight = tileSize + spacing.s;
+  const rowHeight = tileHeight + spacing.s;
   const getItemLayout = useCallback(
     (_: any, rowIndex: number) => ({
       length: rowHeight,
@@ -477,7 +490,7 @@ export default function ItemsScreen({ navigation }: any) {
   const scrollTop = () => listRef.current?.scrollToOffset({ offset: 0, animated: true });
   const scrollBottom = () => {
     const totalRows = Math.ceil(rows.length / numColumns);
-    const height = spacing.m * 2 + totalRows * tileSize + Math.max(0, totalRows - 1) * spacing.s;
+    const height = spacing.m * 2 + totalRows * tileHeight + Math.max(0, totalRows - 1) * spacing.s;
     listRef.current?.scrollToOffset({ offset: height, animated: true });
   };
 
@@ -513,7 +526,7 @@ export default function ItemsScreen({ navigation }: any) {
         <Ionicons name="search" size={17} color={colors.textFaint} />
         <TextInput
           style={styles.searchInput}
-          placeholder="搜索物品名称…"
+          placeholder="搜索物品名、拼音或首字母…"
           placeholderTextColor={colors.textFaint}
           value={keyword}
           onChangeText={setKeyword}
@@ -636,7 +649,7 @@ export default function ItemsScreen({ navigation }: any) {
           {prefs.grouped ? (
             <FlatList<GroupEntry>
               ref={listRef as any}
-              key={'group-' + numColumns + '-' + (prefs.hideStored ? 'hide' : 'show')}
+              key={'group-' + numColumns + '-' + (prefs.hideStored ? 'hide' : 'show') + '-' + (showNames ? 'names' : 'icons')}
               style={{ flex: 1 }}
               data={groupEntries}
               renderItem={renderGroupEntry}
@@ -653,7 +666,7 @@ export default function ItemsScreen({ navigation }: any) {
           ) : (
           <FlatList
             ref={listRef}
-            key={`grid-${numColumns}-${prefs.mode}`}
+            key={`grid-${numColumns}-${prefs.mode}-${showNames ? 'names' : 'icons'}`}
             style={{ flex: 1 }}
             data={listData}
             numColumns={numColumns}
@@ -923,7 +936,17 @@ const tileStyles = themedStyles((colors) => ({
     borderColor: colors.border,
     borderRadius: radius.m,
     alignItems: 'center',
-    justifyContent: 'center',
+    justifyContent: 'flex-start',
+  },
+  name: {
+    color: colors.textDim,
+    fontSize: 10,
+    lineHeight: 13,
+    height: GRID_NAME_HEIGHT - 2,
+    marginTop: 1,
+    paddingHorizontal: 2,
+    textAlign: 'center',
+    alignSelf: 'stretch',
   },
   count: {
     position: 'absolute',

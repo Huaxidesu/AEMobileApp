@@ -21,7 +21,7 @@ import { ensureNotifyPermission, keepAliveSupported } from '../nativekeep';
 
 export default function SettingsScreen({ navigation }: any) {
   const { colors, mode } = useTheme();
-  const { prefs, pageSize, setMode } = useGrid();
+  const { prefs, pageSize, setMode, setShowNames } = useGrid();
   const paged = prefs.mode === 'page';
   const { config, complete, accountName, guest } = useConfig();
   const { name: chatName } = useChat();
@@ -182,6 +182,20 @@ export default function SettingsScreen({ navigation }: any) {
                 onValueChange={(v) => setMode(v ? 'page' : 'scroll')}
                 trackColor={{ false: colors.surfaceHigh, true: colors.accent }}
                 thumbColor={paged ? colors.bg : colors.textDim}
+              />
+            }
+          />
+          <SettingsRow
+            icon="text-outline"
+            label="物品名称"
+            detail={prefs.showNames ? '物品网格中每个图标下方显示名称' : '只显示图标与数量，搜索仍支持名称和拼音'}
+            onPress={() => setShowNames(!prefs.showNames)}
+            right={
+              <Switch
+                value={prefs.showNames}
+                onValueChange={setShowNames}
+                trackColor={{ false: colors.surfaceHigh, true: colors.accent }}
+                thumbColor={prefs.showNames ? colors.bg : colors.textDim}
               />
             }
           />
