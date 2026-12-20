@@ -29,6 +29,7 @@ import {
 } from '../itemsearch';
 import { runCooperative } from '../cooperative';
 import { useAppActive } from '../useAppActive';
+import { shouldReconnectOnVisible } from '../resumePolicy';
 import { formatAgo, readCache, scopeKey, writeCache } from '../cache';
 import { themedStyles, useTheme, spacing, radius } from '../theme';
 import { useGrid } from '../gridprefs';
@@ -122,6 +123,8 @@ export default function ItemsScreen({ navigation }: any) {
   const esRef = useRef<Stream | null>(null);
   const lastAt = useRef(0);
   const lastKey = useRef('');
+  /** 页面在前台时进入后台：回到前台必须重新订阅，不能因实时帧尚新而跳过。 */
+  const suspendedInBackground = useRef(false);
   /** 已经收到过实时帧：迟到的缓存读取不能覆盖它 */
   const liveRef = useRef(false);
 
@@ -212,20 +215,30 @@ export default function ItemsScreen({ navigation }: any) {
   }, [config, showAll, cacheKey, connKey]);
 
   // 只在页面可见时保持连接：SSE 每 600s 推一帧（首帧全量、之后增量），切走就断
-  // 4 分钟内切回来且参数没变就不重连，直接用内存里的那份
+  // 4 分钟内从其他页面切回且数据键没变就不重连，直接用内存里的那份；
+  // 但页面自身经历前后台切换时必须重连：后台期间连接已关闭，旧列表不能当作在线订阅。
   useFocusEffect(
     useCallback(() => {
-      // 切后台时断开，回前台若数据仍新鲜（4 分钟内）则沿用手里的列表，不重新拉取。
-      if (!appActive) return;
-      if (Date.now() - lastAt.current > 240000 || lastKey.current !== connKey) {
-        lastKey.current = connKey;
+      if (!appActive) {
+        suspendedInBackground.current = true;
+        return;
+      }
+      const resumed = suspendedInBackground.current;
+      suspendedInBackground.current = false;
+      if (shouldReconnectOnVisible({
+        resumed,
+        lastKey: lastKey.current,
+        currentKey: cacheKey,
+        ageMs: Date.now() - lastAt.current,
+      })) {
+        lastKey.current = cacheKey;
         connect();
       }
       return () => {
         esRef.current?.close();
         esRef.current = null;
       };
-    }, [connect, connKey, appActive]),
+    }, [connect, cacheKey, appActive]),
   );
 
   // 分组视图要显示「正在合成」，才订阅 CPU 列表；关掉分组就不再占一条连接
