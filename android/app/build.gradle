@@ -109,8 +109,8 @@ android {
         applicationId 'dev.youtiao.aemonitor'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 51
-        versionName "3.6.8"
+        versionCode 52
+        versionName "3.6.9"
     }
     signingConfigs {
         debug {

@@ -1,6 +1,7 @@
 // 物品终端：搜索 + 过滤 + 排序 + 网格浏览
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   FlatList,
   Modal,
   StyleSheet,
@@ -11,7 +12,7 @@ import {
   View,
 } from 'react-native';
 import { useSQLiteContext } from 'expo-sqlite';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useConfig } from '../config';
@@ -19,8 +20,15 @@ import { ItemStackResp, CraftingCPUInfo, authFailText, openStream, formatItemCou
 import type { Stream } from '../net/conn';
 import { ItemAccumulator, CpuAccumulator, frameError } from '../frames';
 import { groupHomeItems, runningInfoOf, runningKeysOf, type HomeSection } from '../homegroups';
-import { prefetchNames, resolveItem, ResolvedItem } from '../db';
-import { matchesItemSearch, normalizeSearchQuery } from '../itemsearch';
+import { prefetchNames, resolveItem, warmIconBatch, ResolvedItem } from '../db';
+import {
+  collectUnindexedNames,
+  matchesPreparedItemSearch,
+  normalizeSearchQuery,
+  warmNameIndex,
+} from '../itemsearch';
+import { runCooperative } from '../cooperative';
+import { useAppActive } from '../useAppActive';
 import { formatAgo, readCache, scopeKey, writeCache } from '../cache';
 import { themedStyles, useTheme, spacing, radius } from '../theme';
 import { useGrid } from '../gridprefs';
@@ -63,7 +71,16 @@ interface Row {
   meta: number;
   /** 共用注册名的物品（流体滴/源质）：key 带 NBT，只能与 CPU 精确比对 */
   shared: boolean;
+  /** 显示名（只来自缓存/已确定映射，空串表示异步预取尚未覆盖）；不触发同步查库 */
+  label: string;
 }
+
+/** 名称预取、拼音预热等异步阶段的状态 */
+type AsyncStage = {
+  status: 'idle' | 'loading' | 'building' | 'ready' | 'failed';
+  processed: number;
+  total: number;
+};
 
 /** 分组视图的一行：段标题或一行格子 */
 type GroupEntry =
@@ -78,6 +95,9 @@ export default function ItemsScreen({ navigation }: any) {
   const { config } = useConfig();
   // 状态栏是透明的（内容画在它下面），顶部要自己让出高度
   const insets = useSafeAreaInsets();
+  /** App 是否在前台：切后台/锁屏时暂停非必要订阅，回到前台再恢复 */
+  const appActive = useAppActive();
+  const isFocused = useIsFocused();
   const [raw, setRaw] = useState<ItemStackResp[]>([]);
   const [connected, setConnected] = useState(false);
   const [showAll, setShowAll] = useState(false);
@@ -195,6 +215,8 @@ export default function ItemsScreen({ navigation }: any) {
   // 4 分钟内切回来且参数没变就不重连，直接用内存里的那份
   useFocusEffect(
     useCallback(() => {
+      // 切后台时断开，回前台若数据仍新鲜（4 分钟内）则沿用手里的列表，不重新拉取。
+      if (!appActive) return;
       if (Date.now() - lastAt.current > 240000 || lastKey.current !== connKey) {
         lastKey.current = connKey;
         connect();
@@ -203,7 +225,7 @@ export default function ItemsScreen({ navigation }: any) {
         esRef.current?.close();
         esRef.current = null;
       };
-    }, [connect, connKey]),
+    }, [connect, connKey, appActive]),
   );
 
   // 分组视图要显示「正在合成」，才订阅 CPU 列表；关掉分组就不再占一条连接
@@ -215,6 +237,8 @@ export default function ItemsScreen({ navigation }: any) {
       setCpus([]);
       return;
     }
+    // 分组视图不在前台或页面失焦时，不保留每 5 秒一次的 cpus 订阅与回填请求。
+    if (!appActive || !isFocused) return;
     let alive = true;
     // 先用缓存铺一次，避免第一帧到达前「正在合成」整段空着
     readCache<CraftingCPUInfo[]>(`cpus:${scopeKey(config)}`).then((hit) => {
@@ -256,7 +280,7 @@ export default function ItemsScreen({ navigation }: any) {
       alive = false;
       es.close();
     };
-  }, [prefs.grouped, config]);
+  }, [prefs.grouped, config, appActive, isFocused]);
 
   // 搜索防抖
   useEffect(() => {
@@ -269,75 +293,283 @@ export default function ItemsScreen({ navigation }: any) {
     return () => clearTimeout(t);
   }, [keyword]);
 
+  const needName = prefs.showNames || sortKey === 'name' || !!kwApplied;
+
+  /** 解析结果（分片补齐）。原始数据换了一份就重新构建，旧任务由 cancelled 取消。 */
+  const [base, setBase] = useState<Row[]>([]);
+  const [baseDone, setBaseDone] = useState(false);
+  /** 显示名分片预取与拼音预热状态：版本号用于刷新标签，状态用于搜索/按名排序前等待数据齐备。 */
+  const [namesVersion, setNamesVersion] = useState(0);
+  const [namesState, setNamesState] = useState<AsyncStage>({ status: 'idle', processed: 0, total: 0 });
+  /** 拼音索引在显示名就绪后空闲分片预热；搜索只读取已预热索引，不在过滤回调里现场构建。 */
+  const [pinyinState, setPinyinState] = useState<AsyncStage>({ status: 'idle', processed: 0, total: 0 });
+
   /**
-   * 第一步：把服务端列表解析成可渲染的行。
-   *
-   * **只依赖 raw**，不碰筛选/排序 —— 以前这两步挤在同一个 useMemo 里，
-   * 点一次「按名称排序」就要把一万七千条重新 resolve 一遍。
-    * 显示名和图标都是惰性的（见 db.ts）：这里只是纯 JS 的对象映射，
-    * 名称是否预取由下一步的筛选条件决定。
+   * 第一步：把服务端列表解析成可渲染的行（每片约 12 ms，超预算让出 JS 线程）。
+   * 只依赖 raw：筛选、排序不会重新解析；NBT 解析与流体/源质映射在这里完成。
    */
-  const base = useMemo(() => {
+  useEffect(() => {
+    let cancelled = false;
+    if (raw.length === 0) {
+      setBase([]);
+      setBaseDone(true);
+      return;
+    }
+    setBase([]);
+    setBaseDone(false);
     const t0 = now();
-    const list: Row[] = raw.map((r) => {
-      // key 必须带上 nbt：流体滴共用 ae2fc:fluid_drop:0，不带 nbt 的话 771 条流体全是重复 key，
-      // FlatList 会把它们当成同一项（只渲染一条，甚至全部丢弃）
-      const key = itemKey(r.item_name, r.meta, r.nbt);
-      return {
-        res: resolveItem(db, { name: r.item_name, meta: r.meta, nbt: r.nbt }),
-        count: r.count,
-        craftable: r.craftable,
-        key,
-        mod: r.item_name.split(':')[0] ?? '',
-        name: r.item_name,
-        meta: r.meta,
-        shared: key !== `${r.item_name}|${r.meta}`,
-      };
+    let sliceCount = 0;
+    let lastSliceAt = t0;
+    let maxSliceGap = 0;
+    const list: Row[] = [];
+    void runCooperative(
+      raw,
+      (r) => {
+        // key 必须带上 nbt：流体滴共用 ae2fc:fluid_drop:0，不带 nbt 的话 771 条流体全是重复 key，
+        // FlatList 会把它们当成同一项（只渲染一条，甚至全部丢弃）
+        const key = itemKey(r.item_name, r.meta, r.nbt);
+        list.push({
+          res: resolveItem(db, { name: r.item_name, meta: r.meta, nbt: r.nbt }),
+          count: r.count,
+          craftable: r.craftable,
+          key,
+          mod: r.item_name.split(':')[0] ?? '',
+          name: r.item_name,
+          meta: r.meta,
+          shared: key !== `${r.item_name}|${r.meta}`,
+          label: '',
+        });
+      },
+      {
+        budgetMs: 12,
+        shouldContinue: () => !cancelled,
+        onSlice: () => {
+          if (cancelled) return;
+          const t = now();
+          sliceCount++;
+          maxSliceGap = Math.max(maxSliceGap, t - lastSliceAt);
+          lastSliceAt = t;
+          setBase(list.slice());
+        },
+      },
+    ).then((done) => {
+      if (cancelled) return;
+      setBase(list.slice());
+      setBaseDone(done);
+      perfLog('items.resolve', `${raw.length} 条 · 分片 ${sliceCount} 片 · 最大间隔 ${maxSliceGap}ms · 总计 ${now() - t0}ms`);
     });
-    perfLog('items.resolve', `${raw.length} 条 · ${now() - t0}ms`);
-    return list;
+    return () => {
+      cancelled = true;
+    };
   }, [raw, db]);
 
-  /** 第二步：筛选 + 排序。只依赖筛选条件，不重新解析。 */
+  /**
+   * 第二步：显示名称按 300 条一片批量查询，片间让出事件循环。
+   *
+   * 实测 expo-sqlite 的 getFirstAsync 每次都要经历 prepare/execute/getFirst/finalize 多次异步桥往返，
+   * 2,262 条分 7 片时总计约 1.5s，明显慢于把原本约 120ms 的同步批量查询切成约 15ms 的小片。
+   * 每片只做一次 group_concat 查询，预算耗尽即让出，单次阻塞低于原来的整表预取。
+   */
+  useEffect(() => {
+    let cancelled = false;
+    if (!needName || raw.length === 0) {
+      setNamesState({ status: 'idle', processed: 0, total: 0 });
+      return;
+    }
+    setNamesState({ status: 'loading', processed: 0, total: raw.length });
+    const t0 = now();
+    let sliceCount = 0;
+    let lastSliceAt = t0;
+    let maxSliceGap = 0;
+    const CHUNK = 300;
+    const chunks: (typeof raw)[] = [];
+    for (let i = 0; i < raw.length; i += CHUNK) chunks.push(raw.slice(i, i + CHUNK));
+    void runCooperative(
+      chunks,
+      (chunk) => {
+        prefetchNames(db, chunk);
+      },
+      {
+        budgetMs: 8,
+        shouldContinue: () => !cancelled,
+        onSlice: (doneChunks) => {
+          if (cancelled) return;
+          const t = now();
+          sliceCount++;
+          maxSliceGap = Math.max(maxSliceGap, t - lastSliceAt);
+          lastSliceAt = t;
+          const processed = Math.min(raw.length, doneChunks * CHUNK);
+          setNamesVersion((v) => v + 1);
+          setNamesState({ status: processed >= raw.length ? 'ready' : 'loading', processed, total: raw.length });
+        },
+      },
+    ).then((done) => {
+      if (cancelled) return;
+      setNamesVersion((v) => v + 1);
+      setNamesState((prev) => ({
+        status: done ? 'ready' : 'failed',
+        processed: done ? raw.length : prev.processed,
+        total: raw.length,
+      }));
+      perfLog('items.names', `${raw.length} 条 · ${sliceCount} 片 · 最大间隔 ${maxSliceGap}ms · 总计 ${now() - t0}ms`);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [raw, db, needName]);
+
+  /** 第三步：显示名齐备后在空闲片内预热全拼/首字母索引（每片约 10 ms），避免首次搜索阻塞。 */
+  useEffect(() => {
+    let cancelled = false;
+    if (!baseDone || base.length === 0 || namesState.status === 'idle' || namesState.status === 'loading') {
+      setPinyinState((prev) => (prev.status === 'idle' ? prev : { status: 'idle', processed: 0, total: 0 }));
+      return;
+    }
+    const pending = collectUnindexedNames(base.map((r) => r.res.cachedDname ?? r.res.name));
+    if (pending.length === 0) {
+      setPinyinState((prev) => (prev.status === 'ready' && prev.total === 0 ? prev : { status: 'ready', processed: 0, total: 0 }));
+      return;
+    }
+    setPinyinState({ status: 'building', processed: 0, total: pending.length });
+    const t0 = now();
+    let sliceCount = 0;
+    let lastSliceAt = t0;
+    let maxSliceGap = 0;
+    void runCooperative(
+      pending,
+      (name) => {
+        warmNameIndex(name);
+      },
+      {
+        budgetMs: 10,
+        shouldContinue: () => !cancelled,
+        onSlice: (n) => {
+          if (cancelled) return;
+          const t = now();
+          sliceCount++;
+          maxSliceGap = Math.max(maxSliceGap, t - lastSliceAt);
+          lastSliceAt = t;
+          setPinyinState({ status: n >= pending.length ? 'ready' : 'building', processed: n, total: pending.length });
+        },
+      },
+    ).then((done) => {
+      if (cancelled || !done) return;
+      setPinyinState({ status: 'ready', processed: pending.length, total: pending.length });
+      perfLog('items.pinyin', `${pending.length} 个名称 · 分片 ${sliceCount} 片 · 最大间隔 ${maxSliceGap}ms · 总计 ${now() - t0}ms`);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [base, baseDone, namesState.status]);
+
+  /** 第四步：筛选 + 排序。只读取已预取的名称/索引；数据尚未齐备时不执行会误报的搜索或按名排序。 */
   const rows: Row[] = useMemo(() => {
     const t0 = now();
-    // 显示名称、按名称排序或搜索时才需要显示名：先批量取一次；
-    // 隐藏名称且不搜索/不按名称排序的视图仍完全跳过名称查询。
-    const needName = prefs.showNames || sortKey === 'name' || !!kwApplied;
-    let preMs = 0;
-    if (needName) {
-      const tp = now();
-      prefetchNames(db, raw);
-      preMs = now() - tp;
+    const namesSettledNow = namesState.status === 'ready' || namesState.status === 'failed';
+    const labelReady = !needName || namesSettledNow;
+    const searchWaitingNow = !!kwApplied && pinyinState.status !== 'ready';
+    const readyNow = baseDone && labelReady && !searchWaitingNow;
+
+    // 只读缓存的显示名：已有确定映射或已预取；名称未覆盖时显示空白占位，不能先显示错误名称。
+    const withLabels = base.map((r) => {
+      const known = r.res.cachedDname;
+      const label = known !== undefined ? known ?? r.res.name : needName && !namesSettledNow ? '' : r.res.name;
+      return r.label === label ? r : { ...r, label };
+    });
+    if (!readyNow) {
+      // 搜索必须等待完整集合并给出确定结果，不能把中间状态当成「没有匹配」。
+      return kwApplied ? [] : withLabels;
     }
-    let list = base;
+
+    let list = withLabels;
     // 类型筛选：三类互不影响，可以只留其中一两种
     if (!kinds.item || !kinds.fluid || !kinds.essentia) {
       list = list.filter((r) => (r.res.isFluid ? kinds.fluid : r.res.isEssentia ? kinds.essentia : kinds.item));
     }
-    // 显示名 / 注册名 / 全拼 / 拼音首字母过滤（显示名此时已在 nameCache 里，是纯内存读）
+    // 显示名 / 注册名 / 全拼 / 拼音首字母过滤（索引已预热，是纯内存读）
     if (kwApplied) {
-      list = list.filter((r) => {
-        const dn = r.res.dname ?? r.res.name;
-        return matchesItemSearch(dn, r.res.name, kwApplied);
-      });
+      list = list.filter((r) => matchesPreparedItemSearch(r.label || r.res.name, r.res.name, kwApplied) === true);
     }
-    // 原地排序会改到 base，没过滤时必须先拷一份
-    if (list === base) list = base.slice();
+    // 原地排序会改到 withLabels，没过滤时必须先拷一份
+    if (list === withLabels) list = withLabels.slice();
     const dir = sortAsc ? 1 : -1;
     list.sort((a, b) => {
       let r = 0;
       if (sortKey === 'count') r = a.count - b.count;
       else if (sortKey === 'mod') r = compareText(a.mod, b.mod);
-      else r = compareText(a.res.dname ?? a.res.name, b.res.dname ?? b.res.name);
+      else r = compareText(a.label || a.res.name, b.label || b.res.name);
       return r * dir;
     });
     const ms = now() - t0;
     if (ms >= 8) {
-      perfLog('items.filterSort', `${list.length}/${base.length} 条 · 取名字 ${preMs}ms · 合计 ${ms}ms`);
+      perfLog('items.filterSort', `${list.length}/${base.length} 条 · 合计 ${ms}ms`);
     }
     return list;
-  }, [base, raw, db, kwApplied, kinds, sortKey, sortAsc, prefs.showNames]);
+  }, [base, baseDone, namesVersion, namesState.status, pinyinState.status, kwApplied, kinds, sortKey, sortAsc, needName]);
+
+  const namesSettled = namesState.status === 'ready' || namesState.status === 'failed';
+  const preparing = !baseDone || (needName && !namesSettled) || (!!kwApplied && pinyinState.status !== 'ready');
+  const preparingText =
+    !!kwApplied && namesSettled
+      ? '正在建立拼音索引…'
+      : !baseDone
+      ? '正在整理物品…'
+      : namesState.status === 'loading'
+      ? '正在读取物品名称…'
+      : '正在整理物品…';
+  const preparingLabel =
+    !!kwApplied && namesSettled
+      ? `正在建立拼音索引 ${pinyinState.processed}/${pinyinState.total}`
+      : !baseDone
+      ? `正在整理物品 ${base.length}/${raw.length}`
+      : namesState.status === 'loading'
+      ? `正在读取物品名称 ${namesState.processed}/${namesState.total}`
+      : '正在整理物品…';
+
+  /** 图标异步预热：首屏几行与当前可见格子才提交查询，不阻塞渲染帧。 */
+  const [iconVersion, setIconVersion] = useState(0);
+  const iconQueuedRef = useRef<Set<string>>(new Set());
+  const warmIcons = useCallback((targets: Row[]) => {
+    const pending = targets.filter((r) => r.res.peekIcon() === undefined && !iconQueuedRef.current.has(r.key));
+    if (pending.length === 0) return;
+    for (const r of pending) iconQueuedRef.current.add(r.key);
+    void (async () => {
+      const BATCH = 24;
+      for (let i = 0; i < pending.length; i += BATCH) {
+        const batch = pending.slice(i, i + BATCH);
+        try {
+          // 一批图标一次查询取回；失败时保留占位，等下次可见再重试。
+          await warmIconBatch(db, batch.map((r) => r.res));
+        } catch {
+          // 图标库缺失或临时查询失败不影响名称、数量等其它内容显示。
+        }
+        for (const r of batch) iconQueuedRef.current.delete(r.key);
+        // 一批查完只通知一次，让正在显示的格子读取已就绪图标。
+        setIconVersion((v) => v + 1);
+      }
+    })();
+  }, [db]);
+
+  // 数据就绪或换筛选后，先预热首屏可见的几行；其余由 FlatList 的可见项回调补齐。
+  useEffect(() => {
+    if (rows.length === 0) return;
+    warmIcons(rows.slice(0, prefs.columns * 6));
+  }, [rows, prefs.columns, warmIcons]);
+
+  const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 10, minimumViewTime: 30 }).current;
+  const onViewableItemsChanged = useCallback(
+    ({ viewableItems }: any) => {
+      const next: Row[] = [];
+      for (const token of viewableItems ?? []) {
+        const it = token?.item;
+        if (!it) continue;
+        if (Array.isArray(it.tiles)) next.push(...it.tiles);
+        else if (it.res) next.push(it as Row);
+      }
+      warmIcons(next);
+    },
+    [warmIcons],
+  );
 
   /** 分组视图的数据：段标题 + 每行格子。段内顺序沿用上面的排序结果 */
   const groupEntries: GroupEntry[] = useMemo(() => {
@@ -390,53 +622,40 @@ export default function ItemsScreen({ navigation }: any) {
   const showNames = prefs.showNames;
   const tileHeight = tileSize + (showNames ? GRID_NAME_HEIGHT : 0);
 
+  /** 稳定的选中回调：格子只按 item 引用与尺寸等 props 决定是否重绘。 */
+  const selectItem = useCallback(
+    (item: Row) => {
+      navigation.navigate('ItemDetail', {
+        // 详情页只需要这几个字段，传个干净的普通对象过去（不要把惰性 getter 一起带过去）。
+        item: {
+          // 流体行在 resolveItem 里已经被换成了「容器物品」（单元/桶）只为了显示。
+          // 下单必须用原始的 ae2fc 流体滴：传容器物品过去，服务端会去算「硫酸单元」的配方，
+          // 那个配方在 AE 里不存在，计划直接失败。
+          name: item.res.original_name ?? item.res.name,
+          meta: item.res.original_meta ?? item.res.meta,
+          nbt: item.res.nbt ?? undefined,
+          count: item.count,
+          craftable: item.craftable,
+        },
+      });
+    },
+    [navigation],
+  );
+
   const renderItem = useCallback(
     ({ item }: { item: Row }) => (
-      <TouchableOpacity
-        style={[tileStyles.tile, { width: tileSize, height: tileHeight }]}
-        activeOpacity={0.7}
-        onPress={() =>
-          navigation.navigate('ItemDetail', {
-            // 详情页只需要这几个字段，传个干净的普通对象过去（不要把惰性 getter 一起带过去）
-            item: {
-              // ⚠️ 流体行在 resolveItem 里已经被换成了「容器物品」（单元/桶）**只为了显示**。
-              // 下单必须用原始的 ae2fc 流体滴：传容器物品过去，服务端会去算「硫酸单元」的配方，
-              // 那个配方在 AE 里不存在，计划直接失败（2026-10-29 之前就是这样）。
-              name: item.res.original_name ?? item.res.name,
-              meta: item.res.original_meta ?? item.res.meta,
-              nbt: item.res.nbt ?? undefined,
-              count: item.count,
-              craftable: item.craftable,
-            },
-          })
-        }
-      >
-        <View style={[tileStyles.iconBox, { width: tileSize, height: tileSize }]}>
-          {/* 图标在这里才第一次被读到 —— 一屏只有二三十个格子，其余条目从不查库 */}
-          <ItemIcon
-            uri={item.res.icon}
-            size={iconSize}
-            fluid={item.res.isFluid}
-            fluidColor={item.res.fluidColor}
-            tint={item.res.aspectTint}
-          />
-          <View style={{ position: 'absolute', right: 6, bottom: 6 }}>
-            <Text style={tileStyles.count}>{formatItemCount(item.count)}</Text>
-          </View>
-          {item.craftable ? (
-            <View style={{ position: 'absolute', right: 4, top: 4 }}>
-              <Ionicons name="hammer" size={11} color={colors.accent} />
-            </View>
-          ) : null}
-        </View>
-        {showNames ? (
-          <Text style={tileStyles.name} numberOfLines={2}>
-            {item.res.dname ?? item.res.name}
-          </Text>
-        ) : null}
-      </TouchableOpacity>
+      <ItemTile
+        item={item}
+        iconSize={iconSize}
+        tileSize={tileSize}
+        tileHeight={tileHeight}
+        showNames={showNames}
+        accent={colors.accent}
+        iconVersion={iconVersion}
+        onSelect={selectItem}
+      />
     ),
-    [iconSize, tileSize, tileHeight, showNames, navigation, colors.accent],
+    [iconSize, tileSize, tileHeight, showNames, colors.accent, iconVersion, selectItem],
   );
 
   const numColumns = prefs.columns;
@@ -637,9 +856,21 @@ export default function ItemsScreen({ navigation }: any) {
         </View>
       ) : null}
 
+      {/* 名称预取、拼音索引预热等后台准备仍在进行时，不阻断已就绪内容的浏览 */}
+      {preparing && rows.length > 0 ? (
+        <View style={styles.preparingBar}>
+          <ActivityIndicator size="small" color={colors.accent} />
+          <Text style={styles.preparingText} numberOfLines={1}>
+            {preparingLabel}
+          </Text>
+        </View>
+      ) : null}
+
       {/* 列表 */}
       {loading && rows.length === 0 ? (
         <CenterLoading text="正在拉取网络物品…" />
+      ) : preparing && rows.length === 0 ? (
+        <CenterLoading text={preparingText} />
       ) : error && !connected && rows.length === 0 ? (
         <EmptyState icon="cloud-offline" title="连接失败" subtitle={error ?? undefined} />
       ) : rows.length === 0 ? (
@@ -655,12 +886,18 @@ export default function ItemsScreen({ navigation }: any) {
               renderItem={renderGroupEntry}
               keyExtractor={(e) => e.key}
               contentContainerStyle={{ padding: spacing.m, gap: spacing.s }}
+              onViewableItemsChanged={onViewableItemsChanged}
+              viewabilityConfig={viewabilityConfig}
               initialNumToRender={30}
               maxToRenderPerBatch={24}
               windowSize={7}
               removeClippedSubviews
               ListFooterComponent={
-                rows.length > 0 ? <Text style={styles.listEnd}>共 {rows.length} 个物品 · 已经到底了</Text> : null
+                rows.length > 0 ? (
+                  <Text style={styles.listEnd}>
+                    {preparing ? `已显示 ${rows.length} 个 · 正在整理，请稍候…` : `共 ${rows.length} 个物品 · 已经到底了`}
+                  </Text>
+                ) : null
               }
             />
           ) : (
@@ -675,14 +912,19 @@ export default function ItemsScreen({ navigation }: any) {
             contentContainerStyle={{ padding: spacing.m, gap: spacing.s }}
             columnWrapperStyle={{ gap: spacing.s }}
             getItemLayout={getItemLayout}
-            // 首屏只渲染一屏多一点：每个格子会同步查一次图标（命中 LRU 则零成本），
-            // 一次铺太多会让首帧变慢
+            onViewableItemsChanged={onViewableItemsChanged}
+            viewabilityConfig={viewabilityConfig}
+            // 首屏只渲染一屏多一点；图标由可见项回调异步预加载，不在渲染帧内查库
             initialNumToRender={numColumns * 5}
             maxToRenderPerBatch={numColumns * 4}
             windowSize={7}
             removeClippedSubviews
             ListFooterComponent={
-              !paged && rows.length > 0 ? <Text style={styles.listEnd}>共 {rows.length} 个物品 · 已经到底了</Text> : null
+              !paged && rows.length > 0 ? (
+                <Text style={styles.listEnd}>
+                  {preparing ? `已显示 ${rows.length} 个 · 正在整理，请稍候…` : `共 ${rows.length} 个物品 · 已经到底了`}
+                </Text>
+              ) : null
             }
           />
           )}
@@ -808,6 +1050,20 @@ const styles = themedStyles((colors) => ({
     backgroundColor: colors.warnSoft,
   },
   offlineText: { color: colors.warn, fontSize: 11, flex: 1 },
+  preparingBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginHorizontal: spacing.l,
+    marginBottom: spacing.s,
+    paddingHorizontal: spacing.m,
+    paddingVertical: 7,
+    borderRadius: radius.s,
+    backgroundColor: colors.surfaceAlt,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  preparingText: { color: colors.textDim, fontSize: 11, flex: 1 },
   // 条目多时允许换行：窄屏上六个胶囊放不进一行
   filterRow: {
     flexDirection: 'row',
@@ -968,3 +1224,59 @@ const tileStyles = themedStyles((colors) => ({
     overflow: 'hidden',
   },
 }));
+
+/** 单个物品格：由 React.memo 隔离，一个物品变化不重建其余格子。 */
+const ItemTile = React.memo(function ItemTile({
+  item,
+  iconSize,
+  tileSize,
+  tileHeight,
+  showNames,
+  accent,
+  iconVersion,
+  onSelect,
+}: {
+  item: Row;
+  iconSize: number;
+  tileSize: number;
+  tileHeight: number;
+  showNames: boolean;
+  accent: string;
+  /** 仅作为重绘版本号：图标异步写入缓存后递增，让粘性单元格重新读取 */
+  iconVersion: number;
+  onSelect: (item: Row) => void;
+}) {
+  void iconVersion;
+  const iconState = item.res.peekIcon();
+  return (
+    <TouchableOpacity
+      style={[tileStyles.tile, { width: tileSize, height: tileHeight }]}
+      activeOpacity={0.7}
+      onPress={() => onSelect(item)}
+    >
+      <View style={[tileStyles.iconBox, { width: tileSize, height: tileSize }]}>
+        {/* 只读已异步加载的图标；未就绪时显示占位，不在渲染帧内同步查库 */}
+        <ItemIcon
+          uri={iconState ? iconState.icon : null}
+          size={iconSize}
+          fluid={item.res.isFluid}
+          fluidColor={item.res.fluidColor}
+          tint={iconState ? iconState.tint : null}
+        />
+        <View style={{ position: 'absolute', right: 6, bottom: 6 }}>
+          <Text style={tileStyles.count}>{formatItemCount(item.count)}</Text>
+        </View>
+        {item.craftable ? (
+          <View style={{ position: 'absolute', right: 4, top: 4 }}>
+            <Ionicons name="hammer" size={11} color={accent} />
+          </View>
+        ) : null}
+      </View>
+      {showNames ? (
+        <Text style={tileStyles.name} numberOfLines={2}>
+          {item.label}
+        </Text>
+      ) : null}
+    </TouchableOpacity>
+  );
+});

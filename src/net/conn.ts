@@ -176,7 +176,9 @@ class TcpClient {
       try {
         socket = TcpSocket.createConnection(
           { host: target.ip, port },
-          () => this.send(T.HELLO, { v: PROTOCOL_VERSION, app: APP_ID }),
+          // caps 是可选的客户端能力声明；旧服务端忽略不认识的字段。
+          // slimPayload：服务端可不向本端发送 displayname/icon 等本地图标库已覆盖的展示字段。
+          () => this.send(T.HELLO, { v: PROTOCOL_VERSION, app: APP_ID, caps: ['slimPayload'] }),
         );
       } catch (e: any) {
         this.hello = null;

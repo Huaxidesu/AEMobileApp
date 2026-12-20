@@ -4,6 +4,7 @@ import { ActivityIndicator, Image, StyleSheet, Text, TextInput, TouchableOpacity
 import { Ionicons } from '@expo/vector-icons';
 import { barrier } from './assets';
 import { themedStyles, useTheme, radius, spacing, card, isHexColor } from './theme';
+import { SourceLru } from './sourcecache';
 
 export function StatusDot({ ok, size = 8 }: { ok: boolean; size?: number }) {
   const { colors } = useTheme();
@@ -202,15 +203,11 @@ export function StyledInput({
  * RN 的 `<Image source={{uri}}>` 每次 render 都新建对象时，会重新走一遍图片解析；
  * 同一个 base64 反复包装成新对象，在滚动时是白白的开销。按 base64 串缓存住即可。
  */
-const uriSourceCache = new Map<string, { uri: string }>();
+// 上限 400 条、600 万个字符：超出时只淘汰最久未使用的一项，不再整表清空。
+// 旧实现满 400 条即 clear()，来回滑动会让仍在屏幕上的图标 source 全部重建。
+const uriSourceCache = new SourceLru<{ uri: string }>(400, 6 * 1024 * 1024);
 function sourceOf(base64: string): { uri: string } {
-  const hit = uriSourceCache.get(base64);
-  if (hit) return hit;
-  const src = { uri: `data:image/png;base64,${base64}` };
-  // 400 条约 1.3MB：一屏最多几十个格子，够用且不会和图标 LRU 抢内存
-  if (uriSourceCache.size > 400) uriSourceCache.clear();
-  uriSourceCache.set(base64, src);
-  return src;
+  return uriSourceCache.getOrCreate(base64, (key) => ({ uri: `data:image/png;base64,${key}` }));
 }
 
 /**

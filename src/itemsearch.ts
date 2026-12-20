@@ -58,6 +58,52 @@ function nameIndex(displayName: string): NameIndex {
   return index;
 }
 
+/** 拼音索引是否已经建立；用于把 CPU 密集的拼音计算移出搜索回调。 */
+export function hasNameIndex(displayName: string): boolean {
+  return nameIndexCache.has(displayName);
+}
+
+/** 建立一个显示名的全拼/首字母索引；已存在返回 false。调用方负责分片与让出。 */
+export function warmNameIndex(displayName: string): boolean {
+  if (nameIndexCache.has(displayName)) return false;
+  cacheSet(nameIndexCache, displayName, buildNameIndex(displayName));
+  return true;
+}
+
+/** 收集尚未建立索引的显示名（保持首次出现顺序、去重、跳过空白名）。 */
+export function collectUnindexedNames(displayNames: Iterable<string>): string[] {
+  const seen = new Set<string>();
+  const pending: string[] = [];
+  for (const raw of displayNames) {
+    if (!raw || !raw.trim() || nameIndexCache.has(raw) || seen.has(raw)) continue;
+    seen.add(raw);
+    pending.push(raw);
+  }
+  return pending;
+}
+
+/**
+ * 仅使用已预热的拼音索引进行匹配：索引未就绪时返回 undefined，由调用方等待预热，
+ * 不能把「还没算」误当成「不匹配」，也不能在搜索回调里现场构建整个索引。
+ */
+export function matchesPreparedItemSearch(
+  displayName: string,
+  registrationName: string,
+  rawQuery: string,
+): boolean | undefined {
+  const query = normalizeSearchQuery(rawQuery);
+  if (!query) return true;
+  const index = nameIndexCache.get(displayName);
+  if (!index) return undefined;
+  if (index.text.includes(query) || index.full.includes(query) || index.initials.includes(query)) return true;
+  let registration = registrationCache.get(registrationName);
+  if (registration === undefined) {
+    registration = compact(registrationName);
+    cacheSet(registrationCache, registrationName, registration);
+  }
+  return registration.includes(query);
+}
+
 /**
  * 判断一条物品是否匹配搜索词。
  * @param displayName 中文显示名（缺翻译时传注册名）

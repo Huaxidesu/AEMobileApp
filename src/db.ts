@@ -11,7 +11,7 @@
 //
 // 调用方注意：`icon` / `aspectTint` 是 getter，展开对象（`{...item}`）会触发查询。
 // 列表页请把解析结果整体持有（见 ItemsScreen 的 Row），不要逐字段拷贝。
-import { SQLiteDatabase } from 'expo-sqlite';
+import type { SQLiteDatabase } from 'expo-sqlite';
 import { readRename } from './itementity';
 var NBT = require('parsenbt-js');
 
@@ -29,8 +29,11 @@ const ICON_CACHE_BYTES = 12 * 1024 * 1024;
 class ByteLru {
   private map = new Map<string, string>();
   private bytes = 0;
+  private readonly limit: number;
 
-  constructor(private limit: number) {}
+  constructor(limit: number) {
+    this.limit = limit;
+  }
 
   /** 命中返回值；没查过返回 undefined（空串表示「查过，但没有图标」） */
   get(key: string): string | undefined {
@@ -266,6 +269,11 @@ export function prefetchNames(db: SQLiteDatabase, raws: { item_name: string; met
   return filled;
 }
 
+/** 只读已缓存的显示名：undefined 表示尚未查询，null 表示查过但没有名称。 */
+export function peekDname(name: string, meta: number): string | null | undefined {
+  return nameCache.get(`${name}:${meta}`);
+}
+
 /** 单个物品的显示名（批量预取没覆盖到的走这里） */
 export function lookupDname(db: SQLiteDatabase, name: string, meta: number): string | null {
   const key = `${name}:${meta}`;
@@ -488,6 +496,16 @@ export class ResolvedItem {
     return this.dn;
   }
 
+  /**
+   * 只读取已知或已预取的显示名，绝不触发数据库查询。
+   * 已确定的名称（流体、源质、改名物品）直接返回；普通物品返回名称缓存，
+   * undefined 表示异步预取尚未覆盖，null 表示查过但没有名称。
+   */
+  get cachedDname(): string | null | undefined {
+    if (this.dnDone) return this.dn;
+    return peekDname(this.name, this.meta);
+  }
+
   /** 图标 base64。第一次读才查库，并进按字节计的 LRU */
   get icon(): string | null {
     if (!this.icDone) this.loadIcon();
@@ -500,6 +518,36 @@ export class ResolvedItem {
     return this.tint;
   }
 
+  /** 只读已加载的图标与着色，不触发查询；undefined 表示尚未异步加载。 */
+  peekIcon(): { icon: string | null; tint: string | null } | undefined {
+    if (!this.icDone) return undefined;
+    return { icon: this.ic, tint: this.tint };
+  }
+
+  /** 批量图标预热的查询描述：已就绪返回 null，不触发同步查询。 */
+  iconQuery(): { kind: 1 | 2; name: string; meta: number } | null {
+    if (this.icDone) return null;
+    if (this.iconKind === 1) return { kind: 1, name: this.iconKey, meta: this.meta };
+    if (this.iconKind === 2) return { kind: 2, name: this.iconKey.toLowerCase(), meta: 0 };
+    return null;
+  }
+
+  /** 应用批量查询得到的物品图标（无着色）。 */
+  applyIcon(icon: string | null, tint: string | null): void {
+    if (this.icDone) return;
+    this.ic = icon;
+    this.tint = tint;
+    this.icDone = true;
+  }
+
+  /** 应用批量查询得到的流体图标；灰度贴图按服务端给出的颜色现染。 */
+  applyFluidIcon(ref: { icon: string | null; tint: boolean } | null): void {
+    if (this.icDone) return;
+    this.ic = ref?.icon ?? null;
+    this.tint = ref?.tint && this.tintColor != null ? hexColor(this.tintColor) : null;
+    this.icDone = true;
+  }
+
   private loadIcon(): void {
     this.icDone = true;
     if (this.iconKind === 1) {
@@ -510,6 +558,133 @@ export class ResolvedItem {
       this.ic = ref?.icon ?? null;
       // 灰度贴图（没烘过颜色）就用服务端给的颜色现染，和源质一样
       this.tint = ref?.tint && this.tintColor != null ? hexColor(this.tintColor) : null;
+    }
+  }
+}
+
+/** 把 SQLite hex() 输出的十六进制 PNG 转成 base64；空串或非法输入返回 null。 */
+function hexToBase64(hex: string): string | null {
+  if (!hex || hex.length % 2 !== 0) return null;
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i++) {
+    const v = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+    if (Number.isNaN(v)) return null;
+    bytes[i] = v;
+  }
+  return toBase64(bytes);
+}
+
+/**
+ * 批量异步预热图标，供物品页可见格子调用。
+ *
+ * 不再每个图标调用一次 getFirstAsync（每次都会经历 prepare/execute/getFirst/ finalize 多次异步桥往返）；
+ * 改为把同一批物品/流体图标用一次 hex(icon) 查询拼成一个字符串取回，再在 JS 中解码。
+ * 命中 LRU 的键直接应用，不进入 SQL。查询失败时抛出异常，由调用方保留占位并在下次可见时重试。
+ */
+export async function warmIconBatch(db: SQLiteDatabase, items: ResolvedItem[]): Promise<void> {
+  const itemKeys = new Map<string, [string, number]>();
+  const fluidKeys = new Set<string>();
+  const itemResults = new Map<string, string | null>();
+  const fluidResults = new Map<string, { icon: string | null; tint: boolean } | null>();
+
+  for (const item of items) {
+    if (item.peekIcon() !== undefined) continue;
+    const q = item.iconQuery();
+    if (!q) continue;
+    if (q.kind === 1) {
+      const k = `${q.name}:${q.meta}`;
+      const hit = itemIconLru.get(k);
+      if (hit !== undefined) item.applyIcon(hit === '' ? null : hit, null);
+      else itemKeys.set(k, [q.name, q.meta]);
+    } else {
+      const k = q.name.toLowerCase();
+      const hit = fluidIconLru.get(k);
+      if (hit !== undefined) {
+        if (hit === '') item.applyFluidIcon(null);
+        else item.applyFluidIcon({ icon: hit.slice(1), tint: hit[0] === '1' });
+      } else {
+        fluidKeys.add(k);
+      }
+    }
+  }
+
+  const ITEM_CHUNK = 32;
+  const pairs = Array.from(itemKeys.entries());
+  for (let offset = 0; offset < pairs.length; offset += ITEM_CHUNK) {
+    const chunk = pairs.slice(offset, offset + ITEM_CHUNK);
+    const params: any[] = [];
+    for (const [, [name, meta]] of chunk) params.push(name, meta);
+    const placeholders = chunk.map(() => '(?,?)').join(',');
+    const row = await db.getFirstAsync<{ s: string | null }>(
+      `select group_concat(k, char(2)) as s from (
+         select distinct item_name || char(1) || item_meta || char(1) || coalesce(hex(icon), '') as k
+         from item_panel where (item_name, item_meta) in (values ${placeholders}))`,
+      params,
+    );
+    const requested = new Map(chunk.map(([k]) => [k, true] as const));
+    for (const seg of (row?.s ?? '').split('\u0002')) {
+      if (!seg) continue;
+      const a = seg.indexOf('\u0001');
+      if (a < 0) continue;
+      const b = seg.indexOf('\u0001', a + 1);
+      if (b < 0) continue;
+      const name = seg.slice(0, a);
+      const meta = Number(seg.slice(a + 1, b));
+      const key = `${name}:${meta}`;
+      if (requested.has(key) && !itemResults.has(key)) {
+        itemResults.set(key, hexToBase64(seg.slice(b + 1)));
+      }
+    }
+    for (const [key] of chunk) {
+      if (!itemResults.has(key)) {
+        itemResults.set(key, null);
+        itemIconLru.set(key, '');
+      }
+    }
+  }
+
+  const FLUID_CHUNK = 32;
+  const fluidNames = Array.from(fluidKeys);
+  for (let offset = 0; offset < fluidNames.length; offset += FLUID_CHUNK) {
+    const chunk = fluidNames.slice(offset, offset + FLUID_CHUNK);
+    const placeholders = chunk.map(() => '?').join(',');
+    const row = await db.getFirstAsync<{ s: string | null }>(
+      `select group_concat(k, char(2)) as s from (
+         select distinct fluid || char(1) || coalesce(hex(icon), '') || char(1) || coalesce(tint, 0) as k
+         from fluids.fluid_icon where fluid in (${placeholders}))`,
+      chunk,
+    );
+    const requested = new Set(chunk);
+    for (const seg of (row?.s ?? '').split('\u0002')) {
+      if (!seg) continue;
+      const a = seg.indexOf('\u0001');
+      if (a < 0) continue;
+      const b = seg.indexOf('\u0001', a + 1);
+      if (b < 0) continue;
+      const key = seg.slice(0, a).toLowerCase();
+      if (!requested.has(key) || fluidResults.has(key)) continue;
+      const rawHex = seg.slice(a + 1, b);
+      const icon = hexToBase64(rawHex);
+      const tint = icon ? Number(seg.slice(b + 1) || '0') !== 0 : false;
+      fluidResults.set(key, icon ? { icon, tint } : null);
+      fluidIconLru.set(key, icon ? (tint ? '1' : '0') + icon : '');
+    }
+    for (const key of chunk) {
+      if (!fluidResults.has(key)) {
+        fluidResults.set(key, null);
+        fluidIconLru.set(key, '');
+      }
+    }
+  }
+
+  for (const item of items) {
+    if (item.peekIcon() !== undefined) continue;
+    const q = item.iconQuery();
+    if (!q) continue;
+    if (q.kind === 1) {
+      item.applyIcon(itemResults.get(`${q.name}:${q.meta}`) ?? null, null);
+    } else {
+      item.applyFluidIcon(fluidResults.get(q.name.toLowerCase()) ?? null);
     }
   }
 }

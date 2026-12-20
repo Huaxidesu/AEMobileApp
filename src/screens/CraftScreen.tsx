@@ -15,12 +15,15 @@ import { formatAgo, readCache, scopeKey, writeCache } from '../cache';
 import { themedStyles, useTheme, radius, spacing, card } from '../theme';
 import { Chip, EmptyState, ItemIcon, PrimaryButton, StatusDot, ProgressBar, CenterLoading } from '../components';
 import { showToast } from '../toast';
+import { useAppActive } from '../useAppActive';
 
 export default function CraftScreen() {
   const { colors } = useTheme();
   const db = useSQLiteContext();
   const { config } = useConfig();
   const insets = useSafeAreaInsets();
+  /** App 切后台时暂停 CPU 列表推送，回前台再续订 */
+  const appActive = useAppActive();
   const [cpus, setCpus] = useState<CraftingCPUInfo[]>([]);
   const [connected, setConnected] = useState(false);
   const [detailCpu, setDetailCpu] = useState<CraftingCPUInfo | null>(null);
@@ -117,12 +120,13 @@ export default function CraftScreen() {
   // 只在本页可见时连：SSE 每 5s 推一次 CPU 列表，切走就断
   useFocusEffect(
     useCallback(() => {
+      if (!appActive) return;
       connect();
       return () => {
         esRef.current?.close();
         esRef.current = null;
       };
-    }, [connect]),
+    }, [connect, appActive]),
   );
 
   return (
@@ -208,6 +212,7 @@ function CraftDetailModal({ cpu, onClose }: { cpu: CraftingCPUInfo; onClose: () 
   const { colors } = useTheme();
   const db = useSQLiteContext();
   const { config } = useConfig();
+  const appActive = useAppActive();
   const [tasks, setTasks] = useState<CraftTaskItem[] | null>(null);
   const [dead, setDead] = useState(false);
   const esRef = useRef<Stream | null>(null);
@@ -228,7 +233,7 @@ function CraftDetailModal({ cpu, onClose }: { cpu: CraftingCPUInfo; onClose: () 
   }, [cacheKey]);
 
   useEffect(() => {
-    if (!config.mainnet) return;
+    if (!config.mainnet || !appActive) return;
     const { dimid, x, y, z } = config.mainnet;
     const taskAcc = new TaskAccumulator();
     let disposed = false;
@@ -305,7 +310,7 @@ function CraftDetailModal({ cpu, onClose }: { cpu: CraftingCPUInfo; onClose: () 
       if (retryTimer) clearTimeout(retryTimer);
       es.close();
     };
-  }, [cpu.idx, cacheKey]);
+  }, [cpu.idx, cacheKey, appActive]);
 
   const sent = useMemo(() => (tasks ?? []).reduce((s, t) => s + t.numberSent, 0), [tasks]);
   const remaining = useMemo(() => (tasks ?? []).reduce((s, t) => s + t.numberRemainingToCraft, 0), [tasks]);

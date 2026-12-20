@@ -40,3 +40,27 @@ test('空查询与纯分隔符查询匹配全部物品', () => {
   assert.equal(matchesItemSearch('钢锭', 'x', ''), true);
   assert.equal(matchesItemSearch('钢锭', 'x', normalizeSearchQuery(' : ')), true);
 });
+
+test('预热后的索引由就绪匹配函数使用，未预热时不现场构建也不误报', async () => {
+  const { hasNameIndex, warmNameIndex, matchesPreparedItemSearch, collectUnindexedNames } = await import('../src/itemsearch.ts');
+  const name = '测试用玄铁齿轮';
+  assert.equal(hasNameIndex(name), false);
+  assert.equal(matchesPreparedItemSearch(name, 'x:test_gear', 'ceshiyongxuantiechilun'), undefined);
+  assert.equal(hasNameIndex(name), false);
+  assert.equal(warmNameIndex(name), true);
+  assert.equal(warmNameIndex(name), false);
+  assert.equal(hasNameIndex(name), true);
+  assert.equal(matchesPreparedItemSearch(name, 'x:test_gear', 'ceshiyongxuantiechilun'), true);
+  assert.equal(matchesPreparedItemSearch(name, 'x:test_gear', 'csyxtcl'), true);
+  assert.equal(matchesPreparedItemSearch(name, 'x:test_gear', 'x_test_gear'), true);
+  assert.equal(matchesPreparedItemSearch(name, 'x:test_gear', '不存在的物品'), false);
+  assert.equal(matchesPreparedItemSearch(name, 'x:test_gear', '  '), true);
+});
+
+test('待预热名单按首次出现顺序去重，并跳过已有索引与空白名称', async () => {
+  const { warmNameIndex, collectUnindexedNames } = await import('../src/itemsearch.ts');
+  const existing = '已有索引的测试物品';
+  warmNameIndex(existing);
+  assert.deepEqual(collectUnindexedNames([existing, '甲', '乙', '甲', '', '乙']), ['甲', '乙']);
+  assert.deepEqual(collectUnindexedNames([existing]), []);
+});

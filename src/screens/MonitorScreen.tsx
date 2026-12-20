@@ -21,6 +21,7 @@ import { formatAgo, readCache, scopeKey, writeCache } from '../cache';
 import { themedStyles, useTheme, Palette, radius, spacing, card } from '../theme';
 import { Chip, ProgressBar, Segmented, StatusDot } from '../components';
 import { ChartRange, useMonitorPrefs, WorldFilter } from '../monitorprefs';
+import { useAppActive } from '../useAppActive';
 
 /**
  * 曲线本身懒加载：echarts 一进启动路径就会常驻（实测多占 ~60MB）。
@@ -104,6 +105,8 @@ export default function MonitorScreen() {
   const { colors } = useTheme();
   const { config } = useConfig();
   const insets = useSafeAreaInsets();
+  /** 切后台时暂停 TPS 订阅与 60 秒清单刷新 */
+  const appActive = useAppActive();
   const [prefs, setPrefs] = useMonitorPrefs();
 
   const [meta, setMeta] = useState<TpsWorldMeta[]>([]);
@@ -237,7 +240,7 @@ export default function MonitorScreen() {
   // 只在页面可见时订阅 + 定时刷新清单；切走立刻断流（服务端就不推了）
   useFocusEffect(
     useCallback(() => {
-      if (!config.ip) return;
+      if (!config.ip || !appActive) return;
       loadMeta();
       const timer = setInterval(loadMeta, META_REFRESH_MS);
 
@@ -270,7 +273,7 @@ export default function MonitorScreen() {
         s.close();
         setConnected(false);
       };
-    }, [config, dimsKey, apply, loadMeta]),
+    }, [config, dimsKey, apply, loadMeta, appActive]),
   );
 
   /** 世界清单 + tick 数据合到一行 */
