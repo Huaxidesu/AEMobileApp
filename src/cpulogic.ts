@@ -2,9 +2,10 @@
 //
 // 不依赖 React Native / 网络层，单测直接导入（test/cpulogic.test.ts）。
 // 规则必须与 AEMobile 的 FrameBuilder / StreamState 保持一致：
-// - cpus 全量行：[idx, cpuName, storage, parallelism, item, meta, remaining, startCount]；
+// - cpus 全量行：[idx, cpuName, storage, parallelism, item, meta, remaining, startCount, allowMode]；
+//   allowMode 为旧服务端没有的可选末位（AE2 CraftingAllow 枚举名）；
 //   n 映射按行下标给出 NBT（流体滴、源质、改名物品）。
-// - cpus 增量行：[idx, remaining, item, meta, startCount, nbt]（旧服务端只有前 4 位）。
+// - cpus 增量行：[idx, remaining, item, meta, startCount, nbt, allowMode]（v2 服务端没有末位；旧服务端只有前 4 位）。
 // - tasks 全量行：[name, meta, present, sent, remaining, crafting, missing] + n；
 //   增量行在 v2 服务端为 [name, meta, sent, remaining, nbt]（nbt 可为 null），
 //   x 为完整 key 字符串；旧服务端增量行不带 NBT，无法就地归并，只标记需要回填。
@@ -12,6 +13,166 @@
 export type KeyFn = (name: string, meta: number, nbt?: string | null) => string;
 
 export type CpuFrameKind = 'full' | 'delta' | 'heartbeat' | 'error';
+
+export type CpuAllowMode = 'ALLOW_ALL' | 'ONLY_PLAYER' | 'ONLY_NONPLAYER';
+
+export type CpuSortBy = 'name' | 'crafting' | 'automation' | 'storage' | 'coprocessors';
+export const CPU_SORT_ORDER: readonly CpuSortBy[] = ['name', 'crafting', 'automation', 'storage', 'coprocessors'];
+export type CpuSortDir = 'asc' | 'desc';
+
+/** 与 AE2 GuiCraftingCPUTable 排序按钮的循环顺序、提示文字保持一致。 */
+export const CPU_SORT_LABELS: Record<CpuSortBy, string> = {
+  name: '名称',
+  crafting: '合成进度',
+  automation: '自动化',
+  storage: '存储容量',
+  coprocessors: '并行处理器',
+};
+
+/** AE2 服务端下发的 CPU 排序字段（旧服务端缺少 allowMode）。 */
+export interface CpuSortable {
+  idx: number;
+  cpuName: string;
+  storage: number;
+  parallelism: number;
+  item: string | null;
+  remainingCount: number;
+  startCount?: number | null;
+  allowMode?: CpuAllowMode | null;
+}
+
+export interface CpuTaskLike {
+  numberPresent: number;
+  numberSent: number;
+  numberRemainingToCraft: number;
+}
+
+const SORT_ALIASES: Record<string, CpuSortBy> = {
+  name: 'name', NAME: 'name',
+  crafting: 'crafting', CRAFTING: 'crafting',
+  automation: 'automation', AUTOMATION: 'automation',
+  storage: 'storage', STORAGE_MEMORY: 'storage', STORAGE: 'storage',
+  coprocessors: 'coprocessors', COPROCESSORS: 'coprocessors',
+};
+
+export function sanitizeCpuSortBy(raw: unknown): CpuSortBy {
+  return typeof raw === 'string' ? (SORT_ALIASES[raw] ?? 'name') : 'name';
+}
+
+export function sanitizeCpuSortDir(raw: unknown): CpuSortDir {
+  return raw === 'desc' || raw === 'DESCENDING' ? 'desc' : 'asc';
+}
+
+/** 与游戏内排序类型按钮一致：按 NAME → CRAFTING → AUTOMATION → STORAGE_MEMORY → COPROCESSORS 循环。 */
+export function nextCpuSortBy(current: CpuSortBy): CpuSortBy {
+  const i = CPU_SORT_ORDER.indexOf(current);
+  return CPU_SORT_ORDER[(i + 1) % CPU_SORT_ORDER.length];
+}
+
+export function toggleCpuSortDir(current: CpuSortDir): CpuSortDir {
+  return current === 'asc' ? 'desc' : 'asc';
+}
+
+export function normalizeCpuAllowMode(raw: unknown): CpuAllowMode | null {
+  return raw === 'ALLOW_ALL' || raw === 'ONLY_PLAYER' || raw === 'ONLY_NONPLAYER' ? raw : null;
+}
+
+function finiteNumber(raw: unknown): number {
+  return typeof raw === 'number' && Number.isFinite(raw) ? raw : 0;
+}
+
+function compareCpuName(a: CpuSortable, b: CpuSortable): number {
+  const an = typeof a.cpuName === 'string' ? a.cpuName : '';
+  const bn = typeof b.cpuName === 'string' ? b.cpuName : '';
+  // AE2 的 CPU_COMPARATOR 先比较名称是否为空（空名称排在命名 CPU 之后），再用 serial 作稳定决胜。
+  if ((an.length === 0) !== (bn.length === 0)) return an.length === 0 ? 1 : -1;
+  if (an < bn) return -1;
+  if (an > bn) return 1;
+  return finiteNumber(a.idx) - finiteNumber(b.idx);
+}
+
+function remainingProgressRatio(cpu: CpuSortable): number {
+  const total = finiteNumber(cpu.startCount);
+  if (!cpu.item || total <= 0) return 1;
+  const remaining = cpu.remainingCount;
+  if (typeof remaining !== 'number' || !Number.isFinite(remaining)) return 1;
+  return remaining / total;
+}
+
+function automationSortOrder(mode: CpuAllowMode | null | undefined): number {
+  // 与 AE2 automationSortOrder 一致；缺字段的旧服务端按 ALLOW_ALL 参与排序并给出界面提示。
+  if (mode === 'ONLY_PLAYER') return 0;
+  if (mode === 'ONLY_NONPLAYER') return 2;
+  return 1;
+}
+
+function compareCpusAsc(a: CpuSortable, b: CpuSortable, by: CpuSortBy): number {
+  switch (by) {
+    case 'crafting': {
+      const ab = a.item != null;
+      const bb = b.item != null;
+      if (ab !== bb) return ab ? -1 : 1;
+      const ar = remainingProgressRatio(a);
+      const br = remainingProgressRatio(b);
+      if (ar !== br) return ar < br ? -1 : 1;
+      return compareCpuName(a, b);
+    }
+    case 'automation': {
+      const delta = automationSortOrder(a.allowMode) - automationSortOrder(b.allowMode);
+      return delta !== 0 ? delta : compareCpuName(a, b);
+    }
+    case 'storage': {
+      const sa = finiteNumber(a.storage);
+      const sb = finiteNumber(b.storage);
+      if (sa !== sb) return sa > sb ? -1 : 1;
+      const pa = finiteNumber(a.parallelism);
+      const pb = finiteNumber(b.parallelism);
+      if (pa !== pb) return pa > pb ? -1 : 1;
+      return compareCpuName(a, b);
+    }
+    case 'coprocessors': {
+      const pa = finiteNumber(a.parallelism);
+      const pb = finiteNumber(b.parallelism);
+      if (pa !== pb) return pa > pb ? -1 : 1;
+      const sa = finiteNumber(a.storage);
+      const sb = finiteNumber(b.storage);
+      if (sa !== sb) return sa > sb ? -1 : 1;
+      return compareCpuName(a, b);
+    }
+    default:
+      return compareCpuName(a, b);
+  }
+}
+
+/**
+ * 按 AE2 ContainerCPUTable 的五个比较器排序。
+ * 默认方向（asc）对应 AE2 的 SortDir.ASCENDING，即存储容量、并行处理器、自动化优先与合成进度均按原比较器；
+ * desc 为完整反转（与 comparator.reversed() 等价），不重新定义各字段的排序方向。
+ */
+export function sortCpus<T extends CpuSortable>(cpus: readonly T[], by: CpuSortBy, dir: CpuSortDir): T[] {
+  const safeBy = sanitizeCpuSortBy(by);
+  const safeDir = sanitizeCpuSortDir(dir);
+  return [...cpus].sort((a, b) => {
+    const c = compareCpusAsc(a, b, safeBy);
+    return safeDir === 'desc' ? -c : c;
+  });
+}
+
+/**
+ * CPU 明细的置顶规则：正在合成（sent>0）在前，计划合成（remaining>0）次之，仅现存（两者皆无）在后；
+ * 同组保持服务端给的相对顺序。开启隐藏已储存物品时，只移除仅现存条目，对应 AE2 CraftingCpuEntry
+ * 的 isVisibleWhenHideStoredEnabled()（hasActiveAmount || hasPendingAmount）。
+ */
+export function arrangeCpuTasks<T extends CpuTaskLike>(tasks: readonly T[], hideStored: boolean): T[] {
+  const rows = tasks.map((task, index) => {
+    const rank = task.numberSent > 0 ? 0 : task.numberRemainingToCraft > 0 ? 1 : 2;
+    return { task, index, rank };
+  });
+  return rows
+    .filter((row) => !(hideStored && row.rank === 2))
+    .sort((a, b) => a.rank - b.rank || a.index - b.index)
+    .map((row) => row.task);
+}
 
 export interface CpuState {
   idx: number;
@@ -24,6 +185,8 @@ export interface CpuState {
   nbt?: string | null;
   /** 本次任务开始时的总数量（旧服务端没有该字段） */
   startCount?: number | null;
+  /** CPU 的自动化资源模式（旧服务端没有该字段） */
+  allowMode?: CpuAllowMode | null;
 }
 
 export interface TaskState {
@@ -83,7 +246,7 @@ export class CpuAccumulator {
       const rows = Array.isArray(frame.d) ? frame.d : [];
       rows.forEach((row: any[], i: number) => {
         if (!Array.isArray(row)) return;
-        const [idx, cpuName, storage, parallelism, item, meta, remaining, startCount] = row;
+        const [idx, cpuName, storage, parallelism, item, meta, remaining, startCount, allowMode] = row;
         if (typeof idx !== 'number') return;
         this.map.set(idx, {
           idx,
@@ -95,6 +258,7 @@ export class CpuAccumulator {
           remainingCount: typeof remaining === 'number' ? remaining : 0,
           nbt: nbt[String(i)] ?? null,
           startCount: typeof startCount === 'number' && Number.isFinite(startCount) ? startCount : null,
+          allowMode: normalizeCpuAllowMode(allowMode),
         });
       });
       this.sid = frame.sid ?? '';
@@ -133,6 +297,8 @@ export class CpuAccumulator {
       const start = typeof startRaw === 'number' && Number.isFinite(startRaw) ? startRaw : null;
       const nbtRaw = row.length >= 6 ? row[5] : null;
       const nbt = typeof nbtRaw === 'string' && nbtRaw.length > 0 ? nbtRaw : null;
+      // 第 7 位为本轮新增的 allowMode；旧服务端没有则保留已有值。
+      const allowMode = row.length >= 7 ? normalizeCpuAllowMode(row[6]) : (prev?.allowMode ?? null);
       if (prev) {
         this.map.set(idx, {
           ...prev,
@@ -142,6 +308,7 @@ export class CpuAccumulator {
           // 增量帧是整行替换：换了物品就绝不能沿用上一条任务的 NBT
           startCount: nextItem == null ? null : start,
           nbt: nextItem == null ? null : nbt,
+          allowMode,
         });
         if (nextItem == null) this.hydration.delete(idx);
       } else {
@@ -155,6 +322,7 @@ export class CpuAccumulator {
           remainingCount: remaining ?? 0,
           startCount: nextItem == null ? null : start,
           nbt: nextItem == null ? null : nbt,
+          allowMode,
         });
       }
       return;
@@ -172,6 +340,7 @@ export class CpuAccumulator {
         remainingCount: remaining ?? 0,
         startCount: null,
         nbt: null,
+        allowMode: prev?.allowMode ?? null,
       });
       if (nextItem != null) this.hydration.add(idx);
       return;
@@ -244,6 +413,10 @@ export class CpuAccumulator {
       }
       if (!cur.storage && typeof c.storage === 'number' && c.storage) patch.storage = c.storage;
       if (!cur.parallelism && typeof c.parallelism === 'number' && c.parallelism) patch.parallelism = c.parallelism;
+      if (cur.allowMode == null) {
+        const mode = normalizeCpuAllowMode(c.allowMode);
+        if (mode) patch.allowMode = mode;
+      }
       if (Object.keys(patch).length > 0) {
         this.map.set(c.idx, { ...cur, ...patch });
         changed = true;

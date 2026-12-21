@@ -7,6 +7,7 @@
 // 契约：AEMobile/doc/传输协议与安全.md
 import TcpSocket from 'react-native-tcp-socket';
 import { normalizeToken, setClockOffset } from './auth';
+import type { CpuAllowMode } from './cpulogic';
 import { itemKeyOf } from './itementity';
 import { Stream, probeServer, requestOnce, tcp } from './net/conn';
 import { entryForHost, loadCachedServerList } from './serverlist';
@@ -156,6 +157,8 @@ export interface CraftingCPUInfo {
   nbt?: string | null;
   /** 本次任务开始时的总数量；旧服务端没有该字段，此时无法计算进度 */
   startCount?: number | null;
+  /** CPU 自动化资源模式；旧服务端没有该字段，排序时按全部允许处理 */
+  allowMode?: CpuAllowMode | null;
 }
 
 export interface CraftTaskItem {

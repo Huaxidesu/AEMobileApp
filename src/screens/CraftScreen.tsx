@@ -9,7 +9,15 @@ import { useConfig } from '../config';
 import { CraftingCPUInfo, CraftTaskItem, formatItemCount, openStream, parseFrame, request } from '../api';
 import type { Stream } from '../net/conn';
 import { CpuAccumulator, TaskAccumulator, frameError } from '../frames';
-import { cpuProgress } from '../cpulogic';
+import {
+  CPU_SORT_LABELS,
+  arrangeCpuTasks,
+  cpuProgress,
+  nextCpuSortBy,
+  sortCpus,
+  toggleCpuSortDir,
+} from '../cpulogic';
+import { useCraftPrefs } from '../craftprefs';
 import { resolveItem } from '../db';
 import { formatAgo, readCache, scopeKey, writeCache } from '../cache';
 import { themedStyles, useTheme, radius, spacing, card } from '../theme';
@@ -21,6 +29,7 @@ export default function CraftScreen() {
   const { colors } = useTheme();
   const db = useSQLiteContext();
   const { config } = useConfig();
+  const { prefs: craftPrefs, setCpuSortBy, setCpuSortDir } = useCraftPrefs();
   const insets = useSafeAreaInsets();
   /** App 切后台时暂停 CPU 列表推送，回前台再续订 */
   const appActive = useAppActive();
@@ -33,6 +42,11 @@ export default function CraftScreen() {
   const liveRef = useRef(false);
 
   const cacheKey = `cpus:${scopeKey(config)}`;
+  const sortedCpus = useMemo(
+    () => sortCpus(cpus, craftPrefs.cpuSortBy, craftPrefs.cpuSortDir),
+    [cpus, craftPrefs.cpuSortBy, craftPrefs.cpuSortDir],
+  );
+  const automationFallback = craftPrefs.cpuSortBy === 'automation' && cpus.some((c) => c.allowMode == null);
 
   // 先读缓存：离线打开也能看到上次的 CPU 列表，联网后由 SSE 覆盖
   useEffect(() => {
@@ -150,8 +164,39 @@ export default function CraftScreen() {
         </TouchableOpacity>
       </View>
 
+      <View style={styles.toolbar}>
+        <TouchableOpacity
+          style={styles.segBtn}
+          onPress={() => setCpuSortBy(nextCpuSortBy(craftPrefs.cpuSortBy))}
+          accessibilityRole="button"
+          accessibilityLabel={`CPU 排序类型：${CPU_SORT_LABELS[craftPrefs.cpuSortBy]}，点击切换`}
+        >
+          <Ionicons
+            name={craftPrefs.cpuSortDir === 'asc' ? 'arrow-up' : 'arrow-down'}
+            size={13}
+            color={colors.accent}
+          />
+          <Text style={[styles.segText, { color: colors.accent }]}>{CPU_SORT_LABELS[craftPrefs.cpuSortBy]}</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.segBtn}
+          onPress={() => setCpuSortDir(toggleCpuSortDir(craftPrefs.cpuSortDir))}
+          accessibilityRole="button"
+          accessibilityLabel={`CPU 排序方向：${craftPrefs.cpuSortDir === 'asc' ? '升序' : '降序'}，点击切换`}
+        >
+          <Ionicons name="swap-vertical" size={13} color={colors.textDim} />
+          <Text style={styles.segText}>{craftPrefs.cpuSortDir === 'asc' ? '升序' : '降序'}</Text>
+        </TouchableOpacity>
+      </View>
+      {automationFallback ? (
+        <View style={styles.sortHint}>
+          <Ionicons name="information-circle-outline" size={13} color={colors.textFaint} />
+          <Text style={styles.sortHintText}>当前服务端未上报自动化模式，按“全部允许”排序</Text>
+        </View>
+      ) : null}
+
       <FlatList
-        data={cpus}
+        data={sortedCpus}
         keyExtractor={(c) => String(c.idx)}
         contentContainerStyle={{ padding: spacing.l, gap: spacing.m }}
         ListEmptyComponent={!connected ? <CenterLoading text="正在获取 CPU 状态…" /> : <EmptyState icon="hardware-chip-outline" title="没有合成 CPU" subtitle="检查主网设置，或在 ME 网络里加装合成 CPU" />}
@@ -212,6 +257,7 @@ function CraftDetailModal({ cpu, onClose }: { cpu: CraftingCPUInfo; onClose: () 
   const { colors } = useTheme();
   const db = useSQLiteContext();
   const { config } = useConfig();
+  const { prefs: craftPrefs, setHideStored } = useCraftPrefs();
   const appActive = useAppActive();
   const [tasks, setTasks] = useState<CraftTaskItem[] | null>(null);
   const [dead, setDead] = useState(false);
@@ -315,6 +361,10 @@ function CraftDetailModal({ cpu, onClose }: { cpu: CraftingCPUInfo; onClose: () 
   const sent = useMemo(() => (tasks ?? []).reduce((s, t) => s + t.numberSent, 0), [tasks]);
   const remaining = useMemo(() => (tasks ?? []).reduce((s, t) => s + t.numberRemainingToCraft, 0), [tasks]);
   const ratio = sent + remaining > 0 ? sent / (sent + remaining) : 0;
+  const visibleTasks = useMemo(
+    () => arrangeCpuTasks(tasks ?? [], craftPrefs.hideStored),
+    [tasks, craftPrefs.hideStored],
+  );
 
   function cancel() {
     Alert.alert('取消合成', `确定取消 CPU #${cpu.idx} 上的任务吗？已合成的部分会保留。`, [
@@ -361,13 +411,37 @@ function CraftDetailModal({ cpu, onClose }: { cpu: CraftingCPUInfo; onClose: () 
             <ProgressBar ratio={ratio} height={8} />
           </View>
 
+          <View style={styles.detailToolbar}>
+            <Text style={{ color: colors.textFaint, fontSize: 11 }}>正在合成、计划合成置顶</Text>
+            <TouchableOpacity
+              style={[styles.segBtn, craftPrefs.hideStored && styles.segBtnActive]}
+              onPress={() => setHideStored(!craftPrefs.hideStored)}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: craftPrefs.hideStored }}
+              accessibilityLabel="隐藏已储存物品"
+            >
+              <Ionicons
+                name={craftPrefs.hideStored ? 'eye-off' : 'eye-outline'}
+                size={13}
+                color={craftPrefs.hideStored ? colors.accent : colors.textDim}
+              />
+              <Text style={[styles.segText, craftPrefs.hideStored && { color: colors.accent }]}>隐藏已储存物品</Text>
+            </TouchableOpacity>
+          </View>
+
           <FlatList
             style={{ marginTop: spacing.m, flexGrow: 0 }}
-            data={tasks ?? []}
-            keyExtractor={(t, i) => `${t.name}:${t.meta}:${i}`}
+            data={visibleTasks}
+            keyExtractor={(t, i) => `${t.name}:${t.meta}:${t.nbt ?? ''}:${i}`}
             ListEmptyComponent={
               dead || tasks === null ? (
                 <CenterLoading text={dead ? '任务已结束或连接断开' : '正在获取任务明细…'} />
+              ) : craftPrefs.hideStored && tasks.length > 0 ? (
+                <EmptyState
+                  icon="eye-off-outline"
+                  title="没有正在合成或计划合成的物品"
+                  subtitle="关闭「隐藏已储存物品」可查看全部现存内容"
+                />
               ) : (
                 <EmptyState icon="checkmark-circle-outline" title="这台 CPU 空闲了" />
               )
@@ -382,6 +456,7 @@ function CraftDetailModal({ cpu, onClose }: { cpu: CraftingCPUInfo; onClose: () 
                       {r.dname ?? t.name}
                     </Text>
                     <View style={{ flexDirection: 'row', gap: 10 }}>
+                      {t.numberPresent > 0 ? <Text style={{ color: colors.textDim, fontSize: 11 }}>已储存 {formatItemCount(t.numberPresent)}</Text> : null}
                       {t.numberSent > 0 ? <Text style={{ color: colors.accent, fontSize: 11, fontWeight: '600' }}>合成中 {formatItemCount(t.numberSent)}</Text> : null}
                       {t.missing > 0 ? <Text style={{ color: colors.bad, fontSize: 11, fontWeight: '600' }}>缺失 {formatItemCount(t.missing)}</Text> : null}
                       {t.numberRemainingToCraft > 0 ? <Text style={{ color: colors.textDim, fontSize: 11 }}>剩余 {formatItemCount(t.numberRemainingToCraft)}</Text> : null}
@@ -433,6 +508,41 @@ const styles = themedStyles((colors) => ({
     justifyContent: 'center',
     borderWidth: 1,
     borderColor: colors.border,
+  },
+  toolbar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.s,
+    paddingHorizontal: spacing.l,
+    paddingBottom: spacing.s,
+  },
+  segBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 7,
+    borderRadius: radius.full,
+    backgroundColor: colors.surfaceAlt,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  segBtnActive: { backgroundColor: colors.accentSoft, borderColor: colors.accent },
+  segText: { color: colors.textDim, fontSize: 12, fontWeight: '600' },
+  sortHint: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: spacing.l,
+    paddingBottom: spacing.s,
+  },
+  sortHintText: { color: colors.textFaint, fontSize: 11, flex: 1 },
+  detailToolbar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.s,
+    marginTop: spacing.m,
   },
   mask: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'flex-end' },
   sheet: {
