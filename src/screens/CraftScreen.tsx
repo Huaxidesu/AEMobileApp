@@ -18,6 +18,7 @@ import {
   toggleCpuSortDir,
 } from '../cpulogic';
 import { useCraftPrefs } from '../craftprefs';
+import { useGrid } from '../gridprefs';
 import { resolveItem } from '../db';
 import { formatAgo, readCache, scopeKey, writeCache } from '../cache';
 import { themedStyles, useTheme, radius, spacing, card } from '../theme';
@@ -257,7 +258,8 @@ function CraftDetailModal({ cpu, onClose }: { cpu: CraftingCPUInfo; onClose: () 
   const { colors } = useTheme();
   const db = useSQLiteContext();
   const { config } = useConfig();
-  const { prefs: craftPrefs, setHideStored } = useCraftPrefs();
+  const { prefs: gridPrefs, setHideStored } = useGrid();
+  const hideStored = gridPrefs.hideStored;
   const appActive = useAppActive();
   const [tasks, setTasks] = useState<CraftTaskItem[] | null>(null);
   const [dead, setDead] = useState(false);
@@ -362,8 +364,8 @@ function CraftDetailModal({ cpu, onClose }: { cpu: CraftingCPUInfo; onClose: () 
   const remaining = useMemo(() => (tasks ?? []).reduce((s, t) => s + t.numberRemainingToCraft, 0), [tasks]);
   const ratio = sent + remaining > 0 ? sent / (sent + remaining) : 0;
   const visibleTasks = useMemo(
-    () => arrangeCpuTasks(tasks ?? [], craftPrefs.hideStored),
-    [tasks, craftPrefs.hideStored],
+    () => arrangeCpuTasks(tasks ?? [], hideStored),
+    [tasks, hideStored],
   );
 
   function cancel() {
@@ -414,18 +416,18 @@ function CraftDetailModal({ cpu, onClose }: { cpu: CraftingCPUInfo; onClose: () 
           <View style={styles.detailToolbar}>
             <Text style={{ color: colors.textFaint, fontSize: 11 }}>正在合成、计划合成置顶</Text>
             <TouchableOpacity
-              style={[styles.segBtn, craftPrefs.hideStored && styles.segBtnActive]}
-              onPress={() => setHideStored(!craftPrefs.hideStored)}
+              style={[styles.segBtn, hideStored && styles.segBtnActive]}
+              onPress={() => setHideStored(!hideStored)}
               accessibilityRole="checkbox"
-              accessibilityState={{ checked: craftPrefs.hideStored }}
+              accessibilityState={{ checked: hideStored }}
               accessibilityLabel="隐藏已储存物品"
             >
               <Ionicons
-                name={craftPrefs.hideStored ? 'eye-off' : 'eye-outline'}
+                name={hideStored ? 'eye-off' : 'eye-outline'}
                 size={13}
-                color={craftPrefs.hideStored ? colors.accent : colors.textDim}
+                color={hideStored ? colors.accent : colors.textDim}
               />
-              <Text style={[styles.segText, craftPrefs.hideStored && { color: colors.accent }]}>隐藏已储存物品</Text>
+              <Text style={[styles.segText, hideStored && { color: colors.accent }]}>隐藏已储存物品</Text>
             </TouchableOpacity>
           </View>
 
@@ -436,7 +438,7 @@ function CraftDetailModal({ cpu, onClose }: { cpu: CraftingCPUInfo; onClose: () 
             ListEmptyComponent={
               dead || tasks === null ? (
                 <CenterLoading text={dead ? '任务已结束或连接断开' : '正在获取任务明细…'} />
-              ) : craftPrefs.hideStored && tasks.length > 0 ? (
+              ) : hideStored && tasks.length > 0 ? (
                 <EmptyState
                   icon="eye-off-outline"
                   title="没有正在合成或计划合成的物品"

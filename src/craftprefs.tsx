@@ -16,12 +16,10 @@ export interface CraftPrefs {
   cpuSortBy: CpuSortBy;
   /** CPU 列表排序方向：asc 为游戏内升序，desc 为降序 */
   cpuSortDir: CpuSortDir;
-  /** CPU 明细隐藏仅储存条目；与图标库「隐藏已存」一样作为本机偏好持久化 */
-  hideStored: boolean;
 }
 
 export const DEFAULT_CRAFT_PREFS: CraftPrefs = {
-  lite: 'auto', keepAlive: true, notify: true, cpuSortBy: 'name', cpuSortDir: 'asc', hideStored: false,
+  lite: 'auto', keepAlive: true, notify: true, cpuSortBy: 'name', cpuSortDir: 'asc',
 };
 
 const KEY = 'ui.craft';
@@ -35,7 +33,6 @@ function loadPrefs(): CraftPrefs {
       notify: sanitizeFlag(raw?.notify, DEFAULT_CRAFT_PREFS.notify),
       cpuSortBy: sanitizeCpuSortBy(raw?.cpuSortBy),
       cpuSortDir: sanitizeCpuSortDir(raw?.cpuSortDir),
-      hideStored: sanitizeFlag(raw?.hideStored, DEFAULT_CRAFT_PREFS.hideStored),
     };
   } catch {
     return DEFAULT_CRAFT_PREFS;
@@ -49,7 +46,6 @@ interface CraftCtx {
   setNotify: (on: boolean) => void;
   setCpuSortBy: (by: CpuSortBy) => void;
   setCpuSortDir: (dir: CpuSortDir) => void;
-  setHideStored: (on: boolean) => void;
 }
 
 const Ctx = createContext<CraftCtx | null>(null);
@@ -74,7 +70,6 @@ export function CraftPrefsProvider({ children }: { children: React.ReactNode }) 
       setNotify: (on) => update({ ...prefs, notify: !!on }),
       setCpuSortBy: (by) => update({ ...prefs, cpuSortBy: sanitizeCpuSortBy(by) }),
       setCpuSortDir: (dir) => update({ ...prefs, cpuSortDir: sanitizeCpuSortDir(dir) }),
-      setHideStored: (on) => update({ ...prefs, hideStored: !!on }),
     }),
     [prefs, update],
   );
@@ -86,6 +81,6 @@ export function useCraftPrefs(): CraftCtx {
   const ctx = useContext(Ctx);
   return ctx ?? {
     prefs: DEFAULT_CRAFT_PREFS, setLite: () => {}, setKeepAlive: () => {}, setNotify: () => {},
-    setCpuSortBy: () => {}, setCpuSortDir: () => {}, setHideStored: () => {},
+    setCpuSortBy: () => {}, setCpuSortDir: () => {},
   };
 }
