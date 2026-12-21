@@ -1,6 +1,6 @@
 {
   "name": "aemobile",
-  "version": "3.6.13",
+  "version": "3.6.14",
   "scripts": {
     "start": "expo start --dev-client",
     "android": "expo run:android",
