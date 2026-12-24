@@ -2,7 +2,7 @@ module.exports = {
   "expo": {
     "name": "HorizonApp",
     "slug": "HorizonApp",
-    "version": "3.6.14",
+    "version": "4.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -13,7 +13,7 @@ module.exports = {
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "dev.dsmnh.horizon.app",
-      "buildNumber": "7"
+      "buildNumber": "8"
     },
     "android": {
       "adaptiveIcon": {
@@ -21,7 +21,7 @@ module.exports = {
         "backgroundColor": "#0F162E",
       },
       "package": "dev.dsmnh.horizon.app",
-      "versionCode": 57
+      "versionCode": 58
     },
     "web": {
       "favicon": "./assets/favicon.png"
