@@ -2,26 +2,23 @@ import React, { useCallback, useRef, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
-import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { fromHistory, type ChatMessage } from '../net/chat-merge';
+import { usePublicMessages } from '../../horizon/conversation/ChatScreen';
 import { summarizeNodes } from '../net/dashboard';
 import type { Res } from '../net/conn';
 import { normalizeIdentities } from '../net/identity';
 import { Card, StateNotice, StatusDot } from './components';
-import { useApp, type MainTabParamList, type RootStackParamList } from './nav';
+import { useApp, type RootStackParamList } from './nav';
 import { colors, spacing, themedStyles, typography, useTheme } from './theme';
 
 type Snapshot = {
   network?: ReturnType<typeof summarizeNodes>;
   storage?: { mine: number; shared: number };
   team?: string;
-  chat?: ChatMessage | null;
   updatedAt?: number;
 };
 
-export function HomeOverview({ tabs, navigation }: {
-  tabs: BottomTabNavigationProp<MainTabParamList, 'Home'>;
+export function HomeOverview({ navigation }: {
   navigation: NativeStackNavigationProp<RootStackParamList>;
 }): JSX.Element {
   const { colors: palette } = useTheme();
@@ -38,11 +35,10 @@ export function HomeOverview({ tabs, navigation }: {
     const current = ++request.current;
     setRefreshing(true);
     setFailed(false);
-    const [network, storage, team, chat, players] = await Promise.allSettled([
+    const [network, storage, team, players] = await Promise.allSettled([
       conn.req('metrics.network', {}),
       activeUuid ? conn.req('me.list', { uuid: activeUuid }) : undefined,
       activeUuid ? conn.req('team.info', { uuid: activeUuid }) : undefined,
-      activeUuid ? conn.req('chat.history', { uuid: activeUuid, scope: 'public', limit: 1 }) : undefined,
       reloadIdentities ? conn.req('account.uuids', {}) : undefined,
     ]);
     if (current !== request.current) return;
@@ -52,7 +48,6 @@ export function HomeOverview({ tabs, navigation }: {
     const nodes = body(network)?.nodes;
     const devices = body(storage)?.devices;
     const membership = body(team)?.team;
-    const messages = body(chat)?.messages;
     const playerList = body(players)?.uuids;
     const next: Snapshot = {};
     if (Array.isArray(nodes)) next.network = summarizeNodes(nodes);
@@ -61,11 +56,10 @@ export function HomeOverview({ tabs, navigation }: {
       next.storage = { mine, shared: devices.length - mine };
     }
     if (typeof membership?.name === 'string') next.team = membership.name;
-    if (Array.isArray(messages)) next.chat = messages[0] ? fromHistory(messages[0]) : null;
     if (Array.isArray(playerList)) setIdentities(normalizeIdentities(playerList));
     if (Object.keys(next).length) next.updatedAt = Date.now();
     setSnapshot((previous) => ({ ...previous, ...next, ...(body(team) && { team: next.team }) }));
-    setFailed(!next.network || (!!activeUuid && (!next.storage || next.chat === undefined)) || (reloadIdentities && !Array.isArray(playerList)));
+    setFailed(!next.network || (!!activeUuid && !next.storage) || (reloadIdentities && !Array.isArray(playerList)));
   }, [conn, activeUuid, setIdentities]);
 
   useFocusEffect(useCallback(() => {
@@ -74,7 +68,9 @@ export function HomeOverview({ tabs, navigation }: {
     return () => { request.current += 1; };
   }, [connected, load]));
 
-  const { network, storage, team, chat, updatedAt } = snapshot;
+  const messages = usePublicMessages();
+  const chat = messages[messages.length - 1] ?? null;
+  const { network, storage, team, updatedAt } = snapshot;
   const displayName = identity?.name || (activeUuid ? '游戏角色' : '未绑定角色');
   return (
     <ScrollView contentContainerStyle={styles.page} refreshControl={
@@ -110,7 +106,7 @@ export function HomeOverview({ tabs, navigation }: {
         ))}
       </Card>
       <Card>
-        <Section icon="pulse-outline" title="服务器状态" action="查看监控" onPress={() => navigation.navigate('Monitor')} />
+        <Section icon="pulse-outline" title="服务器状态" action="查看监控" onPress={() => navigation.navigate('Main', { screen: 'Monitor' })} />
         <View style={styles.metrics}>
           <Metric label="在服玩家" value={network?.players ?? '—'} />
           <Metric label="在线节点" value={network ? network.online + ' / ' + network.total : '—'} />
@@ -118,14 +114,14 @@ export function HomeOverview({ tabs, navigation }: {
         </View>
       </Card>
       <Card>
-        <Section icon="server-outline" title="我的存储" action="查看存储" onPress={() => tabs.navigate('Storage')} />
+        <Section icon="server-outline" title="我的存储" action="查看存储" onPress={() => navigation.navigate('Main', { screen: 'Items' })} />
         <View style={styles.metrics}>
           <Metric label="我的设备" value={storage?.mine ?? '—'} />
           <Metric label="共享给我" value={storage?.shared ?? '—'} />
         </View>
       </Card>
       <Card>
-        <Section icon="chatbubbles-outline" title="最近公聊" action="查看聊天" onPress={() => tabs.navigate('Chat')} />
+        <Section icon="chatbubbles-outline" title="最近公聊" action="查看聊天" onPress={() => navigation.navigate('Main', { screen: 'Chat' })} />
         {chat ? <Text style={styles.message} numberOfLines={2}>{(chat.name || chat.server || '公聊') + '：' + chat.text}</Text>
           : <Text style={styles.caption}>{!activeUuid ? '绑定角色后查看公聊' : chat === null ? '暂无公聊消息' : '暂无可用消息'}</Text>}
       </Card>

@@ -1,13 +1,9 @@
-/**
- * App 根入口（Expo 51 / React 18）：NativeStack 九路由。
- * 协议面：预鉴权 account.login/register（src/net/preauth.ts）→ HorizonConn 会话 → 各功能屏。
- * 外观：主题取自 src/ui/theme（对齐 AEMobileApp 调色板），深浅色选择持久化在 AsyncStorage。
- */
+import 'react-native-gesture-handler';
 import './src/net/buffer-global';
 import React, { useCallback, useEffect, useState } from 'react';
 import { StatusBar } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { DarkTheme, DefaultTheme, NavigationContainer, type Theme } from '@react-navigation/native';
+import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { HorizonConn, type Transport } from './src/net/conn';
 import { RnTransport } from './src/net/transport-rn';
@@ -15,18 +11,56 @@ import { preauthOp } from './src/net/preauth';
 import { normalizeIdentities, type PlayerIdentity } from './src/net/identity';
 import { saveLastConn } from './src/ui/lastConn';
 import { AppContext, type RootStackParamList } from './src/ui/nav';
-import { LoginRoute, BindRoute, TeamRoute, SessionRoute, MonitorRoute, ServerToolsRoute, ProfileRoute, BqRoute, SettingsRoute } from './src/ui/routes';
-import { ChatStyleRoute } from './src/ui/ChatStyleRoute';
-import { MainTabs } from './src/ui/MainTabs';
-import { setThemeMode, useTheme, type ThemeMode } from './src/ui/theme';
-import { fatalText, loginFailText } from './src/authmsg';
 
-const THEME_KEY = 'horizon.theme.mode';
+import * as SecureStore from 'expo-secure-store';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { BindRoute, TeamRoute, SessionRoute, ServerToolsRoute, ProfileRoute, BqRoute, SettingsRoute, StorageRoute, ChatRoute, HomeRoute } from './src/ui/routes';
+import { fatalText, loginFailText } from './src/authmsg';
+import { ThemeProvider, useTheme } from './upstream/src/theme';
+import { GridProvider } from './upstream/src/gridprefs';
+import { ChatPrefsProvider } from './upstream/src/chatprefs';
+import { QuantityProvider } from './upstream/src/quantityprefs';
+import { CraftPrefsProvider } from './upstream/src/craftprefs';
+import ChatStyleScreen from './upstream/src/screens/ChatStyleScreen';
+import ChatAppearanceScreen from './upstream/src/screens/ChatAppearanceScreen';
+import ThemeScreen from './upstream/src/screens/ThemeScreen';
+import LayoutScreen from './upstream/src/screens/LayoutScreen';
+import LoginScreen from './horizon/account/LoginScreen';
+import { MainTabs, subHeader, navThemeFor } from './horizon/MainTabs';
+import { BootOverlay } from './horizon/BootOverlay';
+import { ChatProvider } from './horizon/conversation/ChatScreen';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
-export default function App(): JSX.Element {
-  const { colors, mode } = useTheme();
+async function restoreTheme() {
+  if (await SecureStore.getItemAsync('ui.theme') !== null) return;
+  const mode = await AsyncStorage.getItem('horizon.theme.mode');
+  if (mode === 'dark' || mode === 'light') await SecureStore.setItemAsync('ui.theme', JSON.stringify({mode}));
+}
+
+export default function App() {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    let active = true;
+    restoreTheme().catch(() => undefined).then(() => { if (active) setReady(true); });
+    return () => { active = false; };
+  }, []);
+  if (!ready) return null;
+  return <GestureHandlerRootView style={{flex:1}}><SafeAreaProvider>
+    <ThemeProvider><GridProvider><ChatPrefsProvider><QuantityProvider><CraftPrefsProvider>
+      <HorizonRoot />
+    </CraftPrefsProvider></QuantityProvider></ChatPrefsProvider></GridProvider></ThemeProvider>
+  </SafeAreaProvider></GestureHandlerRootView>;
+}
+
+function HorizonRoot() {
+  const { colors } = useTheme();
+  const [splash, setSplash] = useState(true);
+  useEffect(() => {
+    const timer = setTimeout(() => setSplash(false), 900);
+    return () => clearTimeout(timer);
+  }, []);
   const [conn, setConn] = useState<HorizonConn | null>(null);
   const [connected, setConnected] = useState(false);
   const [identities, setIdentities] = useState<PlayerIdentity[]>([]);
@@ -36,27 +70,6 @@ export default function App(): JSX.Element {
   const activeUuid = uuids.includes(selectedUuid) ? selectedUuid : (uuids[0] ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-
-  // 主题：先读回上次选择，读完才进入「变更即写回」，否则启动时默认值会覆盖已存选择
-  const [themeLoaded, setThemeLoaded] = useState(false);
-  useEffect(() => {
-    let alive = true;
-    AsyncStorage.getItem(THEME_KEY)
-      .then((v) => {
-        if (alive && (v === 'light' || v === 'dark')) setThemeMode(v as ThemeMode);
-      })
-      .catch(() => undefined)
-      .then(() => {
-        if (alive) setThemeLoaded(true);
-      });
-    return () => {
-      alive = false;
-    };
-  }, []);
-  useEffect(() => {
-    if (!themeLoaded) return;
-    AsyncStorage.setItem(THEME_KEY, mode).catch(() => undefined);
-  }, [mode, themeLoaded]);
 
   useEffect(() => {
     if (!conn) return undefined;
@@ -133,51 +146,38 @@ export default function App(): JSX.Element {
     setActiveUuid('');
   }, [conn]);
 
-  // 导航主题与页面底色跟随调色板；theme 变化会就地重绘，不可用 key 重挂——重挂会把导航栈退回首屏
-  const navTheme: Theme = {
-    ...(mode === 'dark' ? DarkTheme : DefaultTheme),
-    colors: {
-      ...(mode === 'dark' ? DarkTheme : DefaultTheme).colors,
-      primary: colors.accent,
-      background: colors.bg,
-      card: colors.surface,
-      text: colors.text,
-      border: colors.border,
-      notification: colors.accent2,
-    },
-  };
 
   return (
-    <AppContext.Provider value={{ conn, account, activeUuid, setActiveUuid, connected, uuids, identities, setIdentities, authenticate, resetPassword, disconnect, busy, error }}>
-      <StatusBar barStyle={mode === 'dark' ? 'light-content' : 'dark-content'} backgroundColor={colors.bg} />
-      <NavigationContainer theme={navTheme}>
-        <Stack.Navigator
-          screenOptions={{
-            headerStyle: { backgroundColor: colors.bg },
-            headerTintColor: colors.text,
-            headerTitleStyle: { fontSize: 16, fontWeight: '600' },
-            headerShadowVisible: false,
-            contentStyle: { backgroundColor: colors.bg },
-          }}
-        >
-          {conn ? (
-            <Stack.Group navigationKey="authenticated">
-              <Stack.Screen name="Main" component={MainTabs} options={{ headerShown: false }} />
-              <Stack.Screen name="Bind" component={BindRoute} options={{ title: '绑定身份' }} />
-              <Stack.Screen name="ChatStyle" component={ChatStyleRoute} options={{ title: '聊天样式' }} />
-              <Stack.Screen name="Team" component={TeamRoute} options={{ title: '队伍' }} />
-              <Stack.Screen name="Session" component={SessionRoute} options={{ title: '会话' }} />
-              <Stack.Screen name="Monitor" component={MonitorRoute} options={{ title: '监控' }} />
-              <Stack.Screen name="ServerTools" component={ServerToolsRoute} options={{ title: '服务器管理' }} />
-              <Stack.Screen name="Profile" component={ProfileRoute} options={{ title: '我的' }} />
-              <Stack.Screen name="Bq" component={BqRoute} options={{ title: 'BQ 同步' }} />
-              <Stack.Screen name="Settings" component={SettingsRoute} options={{ title: '设置' }} />
-            </Stack.Group>
-          ) : (
-            <Stack.Screen name="Login" component={LoginRoute} options={{ headerShown: false }} />
-          )}
-        </Stack.Navigator>
-      </NavigationContainer>
+    <AppContext.Provider value={{conn, account, activeUuid, setActiveUuid, connected, uuids, identities, setIdentities, authenticate, resetPassword, disconnect, busy, error}}>
+      <StatusBar barStyle={colors.isDark ? 'light-content' : 'dark-content'} backgroundColor={colors.bg} />
+      <ChatProvider>
+        <NavigationContainer theme={navThemeFor(colors)}>
+          <Stack.Navigator screenOptions={{headerShown:false,contentStyle:{backgroundColor:colors.bg}}}>
+            {!conn ? <Stack.Screen name="Login" component={LoginScreen} /> : (
+              <Stack.Group navigationKey={activeUuid ? 'bound' : 'unbound'}>
+                {activeUuid ? <Stack.Screen name="Main" component={MainTabs} /> : null}
+                <Stack.Screen name="Profile" component={ProfileRoute} options={subHeader('服务器与账号', colors)} />
+                <Stack.Screen name="Bind" component={BindRoute} options={subHeader('绑定游戏身份', colors)} />
+                <Stack.Screen name="Session" component={SessionRoute} options={subHeader('登录会话', colors)} />
+                <Stack.Screen name="Connection" component={SettingsRoute} options={subHeader('连接设置与证书', colors)} />
+                {activeUuid ? <Stack.Group>
+                  <Stack.Screen name="Overview" component={HomeRoute} options={subHeader('总览', colors)} />
+                  <Stack.Screen name="Theme" component={ThemeScreen} options={subHeader('主题', colors)} />
+                  <Stack.Screen name="Layout" component={LayoutScreen} options={subHeader('界面布局', colors)} />
+                  <Stack.Screen name="ChatStyle" component={ChatStyleScreen} options={subHeader('聊天样式', colors)} />
+                  <Stack.Screen name="ChatAppearance" component={ChatAppearanceScreen} options={subHeader('聊天外观', colors)} />
+                  <Stack.Screen name="Devices" component={StorageRoute} options={subHeader('ME 设备', colors)} />
+                  <Stack.Screen name="Contacts" component={ChatRoute} options={subHeader('联系人', colors)} />
+                  <Stack.Screen name="Team" component={TeamRoute} options={subHeader('队伍', colors)} />
+                  <Stack.Screen name="Bq" component={BqRoute} options={subHeader('BQ 同步', colors)} />
+                  <Stack.Screen name="ServerTools" component={ServerToolsRoute} options={subHeader('服务器管理', colors)} />
+                </Stack.Group> : null}
+              </Stack.Group>
+            )}
+          </Stack.Navigator>
+        </NavigationContainer>
+      </ChatProvider>
+      <BootOverlay visible={splash} status="" />
     </AppContext.Provider>
   );
 }

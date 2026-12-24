@@ -1,7 +1,3 @@
-/**
- * 导航骨架（迁移适配指南 §屏幕接线深化）：AppContext + NativeStack 六路由。
- * 屏幕组件保持 props 无感（路由包装层从 context 取值下传），后续按需拆分更多路由。
- */
 import { createContext, useContext } from 'react';
 import type { HorizonConn, Res } from '../net/conn';
 import type { PlayerIdentity } from '../net/identity';
@@ -59,10 +55,11 @@ export function useApp(): AppState {
 }
 
 export type MainTabParamList = {
-  Home: undefined;
-  Storage: undefined;
+  Items: undefined;
+  Craft: undefined;
+  Monitor: undefined;
   Chat: undefined;
-  Tools: undefined;
+  Settings: undefined;
 };
 
 export type RootStackParamList = {
@@ -72,11 +69,16 @@ export type RootStackParamList = {
   Team: undefined;
   ChatStyle: undefined;
   Session: undefined;
-  Monitor: undefined;
+  Theme: undefined;
+  Layout: undefined;
+  ChatAppearance: undefined;
+  Devices: undefined;
+  Contacts: undefined;
+  Overview: undefined;
   ServerTools: undefined;
   Profile: undefined;
   Bq: undefined;
-  Settings: undefined;
+  Connection: undefined;
 };
 
 export type RootStackProps<T extends keyof RootStackParamList = keyof RootStackParamList> =
