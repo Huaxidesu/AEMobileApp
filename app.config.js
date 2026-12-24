@@ -1,7 +1,7 @@
 module.exports = {
   "expo": {
-    "name": "AEMobile",
-    "slug": "AEMobile",
+    "name": "HorizonApp",
+    "slug": "HorizonApp",
     "version": "3.6.14",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -12,7 +12,7 @@ module.exports = {
     },
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "dev.youtiao.aemonitor",
+      "bundleIdentifier": "dev.dsmnh.horizon.app",
       "buildNumber": "7"
     },
     "android": {
@@ -20,7 +20,7 @@ module.exports = {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#0F162E",
       },
-      "package": "dev.youtiao.aemonitor",
+      "package": "dev.dsmnh.horizon.app",
       "versionCode": 57
     },
     "web": {

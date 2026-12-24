@@ -569,7 +569,7 @@ function NameGate() {
         </View>
         <Text style={styles.gateTitle}>给聊天起个名字</Text>
         <Text style={styles.gateBody}>
-          游戏里会显示成 <Text style={{ color: colors.accent }}>[AEMobile][{v.trim() || '你的名字'}]</Text>。
+          游戏里会显示成 <Text style={{ color: colors.accent }}>[HorizonApp][{v.trim() || '你的名字'}]</Text>。
           这不是游戏账号，只是给自己看的标签，随时能改。
         </Text>
         <TextInput

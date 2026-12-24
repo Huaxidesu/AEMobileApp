@@ -21,7 +21,7 @@ export interface ServerEntry {
 
 /**
  * 在线列表的默认地址：**留空**。服主自己搭一份 servers.json，
- * 玩家填地址、或从配置包导入（见 AEMobileIcoOutput / tools/make_bundle.py）。
+ * 玩家填地址、或从配置包导入（见 HorizonIcoOutput / tools/make_bundle.py）。
  */
 export const DEFAULT_SERVER_LIST_URL = process.env.EXPO_PUBLIC_SERVER_LIST_URL || '';
 

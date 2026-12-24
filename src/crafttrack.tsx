@@ -141,7 +141,7 @@ export function CraftTrackProvider({ children }: { children: React.ReactNode }) 
     if (want === keepAliveRef.current) return;
     keepAliveRef.current = want;
     if (want) {
-      void startKeepAlive('AEMobile 正在跟踪合成', runningCount + ' 个订单进行中');
+      void startKeepAlive('HorizonApp 正在跟踪合成', runningCount + ' 个订单进行中');
     } else {
       void stopKeepAlive();
     }

@@ -34,13 +34,13 @@ export async function attachAux(db: SQLiteDatabase): Promise<void> {
       const uri = path.startsWith('file://') ? path : `file://${path}`;
       const info = await FileSystem.getInfoAsync(uri);
       if (!info.exists) {
-        console.warn('[AEMobile][attach-missing]', name, uri);
+        console.warn('[HorizonApp][attach-missing]', name, uri);
         continue;
       }
       await db.execAsync(`ATTACH DATABASE '${path}' AS ${name}`);
     } catch (e) {
       // 已经挂过，或文件损坏：查询会走后备逻辑（图标空白、名字用服务端给的英文名）
-      console.warn('[AEMobile][attach-fail]', name, path, String(e));
+      console.warn('[HorizonApp][attach-fail]', name, path, String(e));
     }
   }
 }
@@ -61,10 +61,10 @@ export async function ensureNameIndex(db: SQLiteDatabase, dbName: string): Promi
   try {
     await db.execAsync('CREATE INDEX IF NOT EXISTS idx_item_dname ON item_panel(item_name, item_meta, dname)');
     SecureStore.setItem(markKey, '1');
-    console.log('[AEMobile][idx] item_panel 覆盖索引已就绪', dbName);
+    console.log('[HorizonApp][idx] item_panel 覆盖索引已就绪', dbName);
   } catch (e) {
     // 建不了就退回「读整行」的老路径，只是慢一点
-    console.warn('[AEMobile][idx-fail]', dbName, String(e));
+    console.warn('[HorizonApp][idx-fail]', dbName, String(e));
   }
 }
 

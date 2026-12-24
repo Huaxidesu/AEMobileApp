@@ -5,7 +5,7 @@
 // 避免同一种失败在两处说法不一致。
 //
 // AUTH_FAILED 的措辞要同时覆盖两种成因：密码抄错，以及服务端还没登记这枚码
-// （重启后玩家尚未上线、监控器所在区块未加载，见 AEMobile 的 MonitorRegistry）。
+// （重启后玩家尚未上线、监控器所在区块未加载，见 HorizonApp 的 MonitorRegistry）。
 export function authFailText(code?: string): string {
   if (code === 'CLOCK') return '本机时钟与服务端相差过大，请校准时间后重试';
   if (code === 'BANNED') return '失败次数过多，已被临时封禁，请一分钟后再试';

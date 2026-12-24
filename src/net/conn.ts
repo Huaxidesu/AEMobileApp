@@ -1,6 +1,6 @@
 // TCP 连接管理器（单例）。
 //
-// 一条 TCP 连接多路复用所有请求与订阅（协议 3.0.0，见 AEMobile/doc/传输协议与安全.md）：
+// 一条 TCP 连接多路复用所有请求与订阅（协议 3.0.0，见 HorizonApp/doc/传输协议与安全.md）：
 //   HELLO → 拿 nonce 和服务器时间
 //   AUTH  → HMAC 签名（token 不上网线）
 //   REQ   → 一次性请求，按 id 回 RES
@@ -562,7 +562,7 @@ export async function requestOnce<T = any>(
         } else if (f.type === T.AUTH_FAIL) {
           const code = String(f.payload?.code ?? 'AUTH_FAILED');
           // 鉴权失败时把签名要素打出来，方便和服务端 WARN 日志对照（不含 token 本体）
-          console.log('[AEMobile][auth-fail] ' + JSON.stringify({ code, len: target.token.length, auth: authDebug }));
+          console.log('[HorizonApp][auth-fail] ' + JSON.stringify({ code, len: target.token.length, auth: authDebug }));
           const err: any = new Error(describeAuthFail(code));
           err.code = code;
           err.xhrStatus = code === 'AUTH_FAILED' ? 401 : 0;

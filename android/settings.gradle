@@ -1,4 +1,4 @@
-rootProject.name = 'AEMobile'
+rootProject.name = 'HorizonApp'
 
 dependencyResolutionManagement {
   versionCatalogs {

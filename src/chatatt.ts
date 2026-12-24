@@ -1,6 +1,6 @@
 // 聊天附件的解析（纯函数，不依赖 React Native，可单测）。
 //
-// 服务端在 `att` 字段里给的是 JSON 数组（见 AEMobile 的 net/ChatRich）：
+// 服务端在 `att` 字段里给的是 JSON 数组（见 HorizonApp 的 net/ChatRich）：
 //   [{ "t": "item", "n": "钢锭", "h": "GT 钢锭\n耐久 3/3" }]
 //   [{ "t": "quest", "i": "0123456789abcdef" }]
 

@@ -25,7 +25,7 @@ export interface ServerAccount extends ServerConfig {
   /** 玩家备注名；留空时依次使用线路名或地址 */
   name: string;
   /**
-   * 聊天用的自定义名称（发给游戏内显示为 `[AEMobile][名称]`）。
+   * 聊天用的自定义名称（发给游戏内显示为 `[HorizonApp][名称]`）。
    * 跟账号走：换服务器就是另一套身份，不会把 A 服的名字带到 B 服。
    */
   chatName?: string;

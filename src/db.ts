@@ -340,7 +340,7 @@ export function lookupFluidIcon(db: SQLiteDatabase, fluidName: string): { icon: 
     );
   } catch (e) {
     // 旧版本图标库里没有 fluid_icon 表：退回「纯色方块 + 水滴」
-    console.warn('[AEMobile][fluid-icon-fail]', key, String(e));
+    console.warn('[HorizonApp][fluid-icon-fail]', key, String(e));
   }
   if (!row || !row.icon || !row.icon.length) {
     fluidIconLru.set(key, '');

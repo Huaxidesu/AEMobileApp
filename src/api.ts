@@ -4,7 +4,7 @@
 // 裸 TCP 不受影响；同时移除了 mod 里的 Spring/Tomcat）。
 // 屏幕层只认这里的 op 名字，帧格式仍然是「全量 + 增量 + 心跳」，见 frames.ts。
 //
-// 契约：AEMobile/doc/传输协议与安全.md
+// 契约：HorizonApp/doc/传输协议与安全.md
 import TcpSocket from 'react-native-tcp-socket';
 import { normalizeToken, setClockOffset } from './auth';
 import type { CpuAllowMode } from './cpulogic';
@@ -283,7 +283,7 @@ export async function sendChat(
 }
 
 /**
- * 音乐：正式账号走后端 mod 的 music op，由它转发给代理上的 AEMobileBridge 执行 /music，
+ * 音乐：正式账号走后端 mod 的 music op，由它转发给代理上的 HorizonBridge 执行 /music，
  * 结果私有返回（已经去掉 AllMusic 前缀和 § 颜色码）。
  *
  * 游客连接没有绑定码，服务端对非 chatSend 的 REQ 一律回 GUEST_READONLY，music op 还要用

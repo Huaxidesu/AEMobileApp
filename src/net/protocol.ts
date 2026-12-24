@@ -3,7 +3,7 @@
 // 帧格式： [len:4B 大端][type:1B][flags:1B][payload: UTF-8 JSON]
 //   len = type + flags + payload 的总字节数（不含自身）
 //
-// 服务端实现见 AEMobile 仓库 net/Protocol.java，契约见 doc/传输协议与安全.md §2。
+// 服务端实现见 HorizonApp 仓库 net/Protocol.java，契约见 doc/传输协议与安全.md §2。
 import { Buffer } from 'buffer';
 
 export const PROTOCOL_VERSION = 3;

@@ -59,7 +59,7 @@ export function friendly(code: string, lines: string[] = []): string {
       return '服务器没有开启音乐功能（config 的 [music] enabled=false）。';
     case 'MUSIC_UNAVAILABLE':
     case 'BRIDGE_UNAVAILABLE':
-      return '连不上代理上的 AEMobileBridge（检查插件是否启用、host/port/密钥是否一致）。';
+      return '连不上代理上的 HorizonBridge（检查插件是否启用、host/port/密钥是否一致）。';
     case 'BRIDGE_DISABLED':
       return '服务器没有开启通用命令桥（config 的 [bridge] enabled=false）。';
     case 'BAD_SECRET':

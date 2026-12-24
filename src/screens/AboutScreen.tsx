@@ -46,12 +46,12 @@ export default function AboutScreen() {
       <ScrollView contentContainerStyle={{ padding: spacing.l, paddingBottom: spacing.xxl }}>
         <View style={{ alignItems: 'center', gap: spacing.s, marginBottom: spacing.xl }}>
           <Image source={require('../../assets/icon.png')} style={styles.logo} resizeMode="contain" />
-          <Text style={{ color: colors.text, fontSize: 20, fontWeight: '800' }}>AEMobile</Text>
+          <Text style={{ color: colors.text, fontSize: 20, fontWeight: '800' }}>HorizonApp</Text>
           <Text style={{ color: colors.textFaint, fontSize: 12 }}>v{APP_VERSION} · GTNH AE 网络远程监控</Text>
         </View>
 
         <Text style={styles.intro}>
-          连接安装了 AEMobile mod 的 Minecraft 服务器，在手机上查看 AE2 网络物品、生成并提交合成计划、监控合成 CPU 与服务器 tick。
+          连接安装了 HorizonApp mod 的 Minecraft 服务器，在手机上查看 AE2 网络物品、生成并提交合成计划、监控合成 CPU 与服务器 tick。
           App 不依赖 mod 的网页界面，只需要 44444 端口可达。
         </Text>
 

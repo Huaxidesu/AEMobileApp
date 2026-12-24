@@ -27,7 +27,7 @@
         <action android:name="android.intent.action.VIEW"/>
         <category android:name="android.intent.category.DEFAULT"/>
         <category android:name="android.intent.category.BROWSABLE"/>
-        <data android:scheme="dev.youtiao.aemonitor"/>
+        <data android:scheme="dev.dsmnh.horizon.app"/>
         <data android:scheme="exp+aemobile"/>
       </intent-filter>
     </activity>

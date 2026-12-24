@@ -227,7 +227,7 @@ export default function SettingsScreen({ navigation }: any) {
           />
         </SettingsGroup>
 
-        <SettingsGroup title="聊天" footnote="手机发言在游戏里显示为 [AEMobile][昵称]；游戏内公屏实时同步到手机，本地保留 7 天">
+        <SettingsGroup title="聊天" footnote="手机发言在游戏里显示为 [HorizonApp][昵称]；游戏内公屏实时同步到手机，本地保留 7 天">
           <SettingsRow
             icon="chatbubbles-outline"
             label="聊天昵称"

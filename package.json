@@ -1,5 +1,5 @@
 {
-  "name": "aemobile",
+  "name": "@dsmnh/horizon-app",
   "version": "3.6.14",
   "scripts": {
     "start": "expo start --dev-client",

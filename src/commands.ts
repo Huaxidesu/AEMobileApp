@@ -5,7 +5,7 @@
 //   - 输入 `@`   → 弹候选（在线玩家 / AllMusic）；
 //   - 选 AllMusic → 插入 `@allmusic ` 并弹命令面板；
 //   - 发送时 `@allmusic ...` 和 `/music ...` 都**不进公屏**，转成 music 请求
-//     走 AEMobileBridge（和音乐面板同一条链路）。
+//     走 HorizonBridge（和音乐面板同一条链路）。
 //
 // 命令清单复制自服务器上 `/music help` 的输出（`[Music]` 前缀已去掉），
 // 分「常用」和「更多」两组，避免一屏全是 hud 参数。

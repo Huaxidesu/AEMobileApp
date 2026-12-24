@@ -1,4 +1,4 @@
-package dev.youtiao.aemonitor
+package dev.dsmnh.horizon.app
 
 import android.content.Intent
 import android.os.Build

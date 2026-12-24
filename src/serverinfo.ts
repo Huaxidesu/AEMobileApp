@@ -13,7 +13,7 @@
 // 单独一个模块是为了断开循环依赖：`net/conn.ts` 写、视图层读，两边都不需要 import 对方。
 // 这里不 import react-native，单测可直接执行。
 
-/** 服务端能提供的可选能力，和 AEMobile 的 `compat/GtnChatCompat` 一一对应 */
+/** 服务端能提供的可选能力，和 HorizonApp 的 `compat/GtnChatCompat` 一一对应 */
 export type Cap = 'chat' | 'team' | 'world' | 'relay';
 
 let current = '';

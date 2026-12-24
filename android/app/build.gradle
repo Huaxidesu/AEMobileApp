@@ -104,9 +104,9 @@ android {
     buildToolsVersion rootProject.ext.buildToolsVersion
     compileSdk rootProject.ext.compileSdkVersion
 
-    namespace 'dev.youtiao.aemonitor'
+    namespace 'dev.dsmnh.horizon.app'
     defaultConfig {
-        applicationId 'dev.youtiao.aemonitor'
+        applicationId 'dev.dsmnh.horizon.app'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 57

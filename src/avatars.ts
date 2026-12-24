@@ -185,7 +185,7 @@ async function fetchJson(url: string): Promise<unknown | null> {
   try {
     const res = await fetch(url, {
       signal: ctrl.signal,
-      headers: { 'User-Agent': `AEMobile/${APP_VERSION}` },
+      headers: { 'User-Agent': `HorizonApp/${APP_VERSION}` },
     });
     if (!res.ok) return null;
     return await res.json();
@@ -241,7 +241,7 @@ async function downloadSkin(skin: Skin): Promise<string | null> {
   try {
     const res = await fetch(skin.skinUrl, {
       signal: ctrl.signal,
-      headers: { 'User-Agent': `AEMobile/${APP_VERSION}` },
+      headers: { 'User-Agent': `HorizonApp/${APP_VERSION}` },
     });
     if (!res.ok) return null;
     const bytes = new Uint8Array(await res.arrayBuffer());

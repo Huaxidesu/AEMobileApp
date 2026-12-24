@@ -5,7 +5,7 @@
 //   2. 客户端用 nonce 签 "AE2TCP\n<ts>\n<nonce>"，发 AUTH { kid, ts, sig }
 //   nonce 每条连接一个新值 → 抓到的 AUTH 帧换条连接就失效（天然防重放）
 //
-// 服务端实现见 AEMobile 仓库 net/AuthTokens.java、net/TcpConnection.java；
+// 服务端实现见 HorizonApp 仓库 net/AuthTokens.java、net/TcpConnection.java；
 // 契约见 doc/传输协议与安全.md §3。
 import { hmac } from '@noble/hashes/hmac';
 import { sha256 } from '@noble/hashes/sha256';

@@ -2,15 +2,15 @@
 
 | 仓库 | 是什么 |
 |---|---|
-| [AEMobile](https://github.com/Huaxidesu/AEMobile) | 服务端 mod：AE 监控器、TCP 服务、图标导出命令 |
-| **[AEMobileApp](https://github.com/Huaxidesu/AEMobileApp)** | 手机端 App（本仓库）：AE 监控、物品 / 流体 / 源质终端、公屏聊天 |
-| [AEMobileIcoOutput](https://github.com/Huaxidesu/AEMobileIcoOutput) | 图标库维护包：导出、建库、出包脚本 |
-| [AEMobileBridge](https://github.com/Huaxidesu/AEMobileBridge) | 代理插件（BungeeCord）：App 命令桥、TAB 样式下发、超长聊天守卫 |
-| [AEMobileChat](https://github.com/Huaxidesu/AEMobileChat) | 聊天增强与跨服转发 mod：富文本格式化、跨服转发、成就公告 |
+| [Horizon](https://github.com/Huaxidesu/Horizon) | 服务端 mod：AE 监控器、TCP 服务、图标导出命令 |
+| **[HorizonApp](https://github.com/Huaxidesu/HorizonApp)** | 手机端 App（本仓库）：AE 监控、物品 / 流体 / 源质终端、公屏聊天 |
+| [HorizonIcoOutput](https://github.com/Huaxidesu/HorizonIcoOutput) | 图标库维护包：导出、建库、出包脚本 |
+| [HorizonBridge](https://github.com/Huaxidesu/HorizonBridge) | 代理插件（BungeeCord）：App 命令桥、TAB 样式下发、超长聊天守卫 |
+| [HorizonChat](https://github.com/Huaxidesu/HorizonChat) | 聊天增强与跨服转发 mod：富文本格式化、跨服转发、成就公告 |
 
 在手机上监控 GTNH 服务器里的 AE 网络和合成 CPU，查看各玩家的活动并直接派发合成任务。
 
-需要服主在服务器上安装 [AEMobile](https://github.com/Huaxidesu/AEMobile) 这个 mod（提供手机端连接的 TCP 服务）。
+需要服主在服务器上安装 [Horizon](https://github.com/Huaxidesu/Horizon) 这个 mod（提供手机端连接的 TCP 服务）。
 
 ---
 
@@ -47,8 +47,8 @@
 物品图标（6 万多个）、流体名、神秘时代源质图标分成三个库，**分开更新**：
 设置 → 图标库 → 检查更新，只下载有变化的那一个。
 
-- 如需自建更新源 / 导出图标 / 制作内置图标安装包：见 [AEMobileIcoOutput](https://github.com/Huaxidesu/AEMobileIcoOutput)
-- 游戏内导出图标的指令：`/aemobileicons dump all`（客户端指令，进入世界后执行；也可只导出其中一类，见该仓库文档）
+- 如需自建更新源 / 导出图标 / 制作内置图标安装包：见 [HorizonIcoOutput](https://github.com/Huaxidesu/HorizonIcoOutput)
+- 游戏内导出图标的指令：`/horizonicons dump all`（客户端指令，进入世界后执行；也可只导出其中一类，见该仓库文档）
 
 ---
 

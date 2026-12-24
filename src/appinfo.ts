@@ -16,7 +16,7 @@ export const APP_VERSION =
   '0.0.0';
 
 /** 手机端仓库 */
-export const REPO_APP = 'https://github.com/Huaxidesu/AEMobileApp';
+export const REPO_APP = 'https://github.com/Huaxidesu/HorizonApp';
 
 /** 服务端 mod 仓库 */
-export const REPO_MOD = 'https://github.com/Huaxidesu/AEMobile';
+export const REPO_MOD = 'https://github.com/Huaxidesu/Horizon';

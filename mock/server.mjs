@@ -1,4 +1,4 @@
-// AEMobile mod 的本地 mock 服务端（开发/UI 联调用，零依赖）。
+// HorizonApp mod 的本地 mock 服务端（开发/UI 联调用，零依赖）。
 //
 // 用法：node mock/server.mjs [端口，默认 44444] [--debug]
 //
@@ -584,7 +584,7 @@ function createConn(socket) {
           conn.nonce = b64url(crypto.randomBytes(8));
           send(T.HELLO_ACK, {
             v: 3,
-            name: "AEMobile",
+            name: "HorizonApp",
             ver: "mock-3.0.0",
             time: Math.floor(Date.now() / 1000),
             nonce: conn.nonce,
@@ -625,7 +625,7 @@ function createConn(socket) {
 }
 
 net.createServer(createConn).listen(PORT, () => {
-  console.log(`[mock] AEMobile 协议 3.0.0 (TCP) mock on 127.0.0.1:${PORT}`);
+  console.log(`[mock] HorizonApp 协议 3.0.0 (TCP) mock on 127.0.0.1:${PORT}`);
   console.log(`[mock] 访问密码(token): ${TOKEN}`);
   console.log(`[mock] 物品 ${storedItems.length} 条 / CPU ${cpus.length} 台（0、3 号在跑）`);
 });

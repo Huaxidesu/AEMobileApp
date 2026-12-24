@@ -1,4 +1,4 @@
-package dev.youtiao.aemonitor
+package dev.dsmnh.horizon.app
 
 import com.facebook.react.ReactPackage
 import com.facebook.react.bridge.NativeModule

@@ -24,7 +24,7 @@ export default function ChatNameScreen({ navigation }: any) {
     <ScrollView style={styles.screen} contentContainerStyle={{ padding: spacing.l, paddingBottom: insets.bottom + spacing.xxl }}>
       <Text style={styles.label}>游戏里显示为</Text>
       <View style={[styles.preview, { backgroundColor: colors.surfaceAlt }]}>
-        <Text style={[styles.previewTag, { color: colors.textDim }]}>[AEMobile]</Text>
+        <Text style={[styles.previewTag, { color: colors.textDim }]}>[HorizonApp]</Text>
         <Text style={[styles.previewName, { color: colors.accent }]}>[{v.trim() || '你的名字'}]</Text>
         <Text style={[styles.previewBody, { color: colors.text }]}> 消息内容</Text>
       </View>

@@ -1,7 +1,7 @@
 // 合成监控增量帧的纯逻辑：CPU 列表、任务明细、进度计算。
 //
 // 不依赖 React Native / 网络层，单测直接导入（test/cpulogic.test.ts）。
-// 规则必须与 AEMobile 的 FrameBuilder / StreamState 保持一致：
+// 规则必须与 HorizonApp 的 FrameBuilder / StreamState 保持一致：
 // - cpus 全量行：[idx, cpuName, storage, parallelism, item, meta, remaining, startCount, allowMode]；
 //   allowMode 为旧服务端没有的可选末位（AE2 CraftingAllow 枚举名）；
 //   n 映射按行下标给出 NBT（流体滴、源质、改名物品）。

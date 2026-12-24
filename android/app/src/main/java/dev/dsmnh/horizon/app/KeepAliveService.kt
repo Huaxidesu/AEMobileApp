@@ -1,4 +1,4 @@
-package dev.youtiao.aemonitor
+package dev.dsmnh.horizon.app
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -33,7 +33,7 @@ class KeepAliveService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val title = intent?.getStringExtra("title") ?: "AEMobile"
+        val title = intent?.getStringExtra("title") ?: "HorizonApp"
         val body = intent?.getStringExtra("body") ?: "正在跟踪合成任务"
         val notification = buildAlert(this, CHANNEL_KEEPALIVE, title, body, ongoing = true)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

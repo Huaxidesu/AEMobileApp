@@ -14,7 +14,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { gunzipSync } from 'fflate';
 
 const REPO = resolve(import.meta.dirname, '..', '..');
-const PACKER = join(REPO, 'AEMobileIcoOutput', 'pack_icons.py');
+const PACKER = join(REPO, 'HorizonIcoOutput', 'pack_icons.py');
 const COLUMNS = 'item_name, item_id, item_meta, has_nbt, dname, icon';
 const CREATE = 'CREATE TABLE item_panel (id INT, item_name NUM, item_id NUM, item_meta NUM, '
   + 'has_nbt NUM, dname NUM, icon NUM, shard TEXT)';

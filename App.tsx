@@ -297,7 +297,7 @@ function BootOverlay({ visible, status }: { visible: boolean; status: string }) 
         <Image source={require('./assets/boot-icon.png')} style={styles.bootIcon} resizeMode="contain" />
       </Animated.View>
       <Animated.View style={[styles.bootText, { opacity: textIn, transform: [{ translateY: textY }] }]}>
-        <Text style={styles.bootTitle}>AEMobile</Text>
+        <Text style={styles.bootTitle}>HorizonApp</Text>
         {/* 版本号放在启动页：玩家升级后第一眼就能确认装的是哪一版 */}
         <Text style={styles.bootVersion}>v{APP_VERSION}</Text>
         <Text style={styles.bootSub}>GTNH AE 网络监控</Text>

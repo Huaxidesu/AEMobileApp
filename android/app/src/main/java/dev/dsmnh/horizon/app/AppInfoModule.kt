@@ -1,4 +1,4 @@
-package dev.youtiao.aemonitor
+package dev.dsmnh.horizon.app
 
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
